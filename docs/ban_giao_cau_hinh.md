@@ -1,3 +1,5 @@
+> **[Archival / Earlier-Iteration Note]** This document was authored during an earlier development iteration (some figures or early I_PM2.5 / 25,512h / 49-feature references may reflect pre-freeze milestones). For the verified **29/11/2026 final metrics (µg/m³, 240,768 Silver rows, Global ANN RMSE = 14.28 µg/m³, and CloudSim Plus 8.5.7 CLO5 results)**, refer to [README.md](../README.md), [docs/experimental_log.md](experimental_log.md), [docs/clo5_cloud_cost_tradeoff.md](clo5_cloud_cost_tradeoff.md), and [docs/ky_thuat_he_thong_giai_thich.md](ky_thuat_he_thong_giai_thich.md).
+
 # TÀI LIỆU BÀN GIAO CẤU HÌNH PIPELINE & ĐỀ XUẤT MỞ RỘNG CLOUDSIM (GỬI BẢO)
 
 > **Ngày cập nhật:** 25/11/2026  

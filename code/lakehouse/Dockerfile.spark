@@ -13,19 +13,26 @@ ENV SPARK_HOME=/opt/spark \
     PATH="/opt/spark/bin:${PATH}" \
     PYTHONPATH="/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip:/workspace"
 
-# Upgrade pip and install required packages
-RUN pip install --no-cache-dir --upgrade pip && \
+# Install OpenMP runtime for LightGBM and Python pipeline/ML/QA dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* && \
+    pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir \
-    numpy \
-    pandas \
-    requests \
-    openmeteo-requests \
-    scikit-learn \
-    optuna \
-    pyarrow \
-    psutil \
-    pytest \
-    --extra-index-url https://download.pytorch.org/whl/cpu torch
+        numpy \
+        pandas \
+        pyarrow \
+        psutil \
+        h5py \
+        requests \
+        openmeteo-requests \
+        scikit-learn \
+        "lightgbm>=4.1,<4.5" \
+        optuna \
+        matplotlib \
+        pytest \
+        --extra-index-url https://download.pytorch.org/whl/cpu torch
+
+# Install NetCDF4/ERA5 & async ingestion packages (separate layer to reuse heavy ML cache)
+RUN pip install --no-cache-dir cdsapi netCDF4 xarray aiohttp
 
 # Set container working directory to project workspace mount
 WORKDIR /workspace

@@ -17,6 +17,8 @@ Chạy:
     python -X utf8 code/crawl_data/fetch_era5_cds_weather.py --extract-only
 """
 
+from __future__ import annotations
+
 import argparse
 import calendar
 import hashlib
@@ -41,11 +43,20 @@ except ImportError:
 if hasattr(sys.stdout, "buffer") and getattr(sys.stdout, "encoding", "").lower() != "utf-8":
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-import cdsapi
-import netCDF4
+try:
+    import cdsapi
+except ImportError:
+    cdsapi = None
+try:
+    import netCDF4
+except ImportError:
+    netCDF4 = None
 import numpy as np
 import pandas as pd
-import xarray as xr
+try:
+    import xarray as xr
+except ImportError:
+    xr = None
 
 # ============================================================
 # CẤU HÌNH CDS API, ĐƯỜNG DẪN & SCHEMA CHUẨN

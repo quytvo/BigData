@@ -6,14 +6,14 @@ Written independently by Empirical Challenger 1 to rigorously stress-test:
 1. Empirical Partition Pruning Verification:
    - Spies on physical file system accesses via PyArrow's PyFileSystemHandler.
    - Verifies that requesting a single province ('Hà Nội') NEVER reads data files of other provinces.
-   - Confirms exact row count (25,512), 0 duplicates, and strict province filtering.
+   - Confirms exact row count (21,888), 0 duplicates, and strict province filtering.
 2. Full 11 Provinces Loop:
    - Stress-tests all 11 provinces to guarantee schema uniformity, complete data, and zero NaNs.
 3. Fallback Resilience Stress Testing:
    - Tests behavior when SILVER_PROVINCE_DIR is empty or non-existent.
    - Tests behavior when SILVER_WEATHER_DIR is empty or non-existent.
    - Tests explicit use_parquet=False for single-province and all-provinces modes.
-   - Tests use_parquet=True for all-provinces mode (280,632 rows).
+   - Tests use_parquet=True for all-provinces mode (240,768 rows).
 4. Downstream Inference & Training Integration:
    - Verifies code/training/du_bao.py and code/training/train_global_ann.py integration.
 """
@@ -50,8 +50,8 @@ ALL_11_PROVINCES = [
     "Tây Ninh",
     "Đà Nẵng",
 ]
-EXPECTED_ROWS_PER_PROVINCE = 25512
-EXPECTED_TOTAL_ROWS = 280632
+EXPECTED_ROWS_PER_PROVINCE = 21888
+EXPECTED_TOTAL_ROWS = 240768
 
 
 class TracedFileSystemHandler(pafs.FileSystemHandler):
@@ -141,7 +141,7 @@ class TestAdversarialPartitionPruning:
                 )
 
     def test_ha_noi_exact_row_count_and_no_duplicates(self):
-        """Verifies load_merged('Hà Nội', use_parquet=True) returns exactly 25,512 rows,
+        """Verifies load_merged('Hà Nội', use_parquet=True) returns exactly 21,888 rows,
 
         zero duplicates on (station_code, datetime), and zero missing values in weather columns.
         """
@@ -238,7 +238,7 @@ class TestAdversarialFallbackResilience:
         assert df["province_name"].unique().tolist() == ["Hà Nội"]
 
     def test_use_parquet_true_all_provinces(self):
-        """When province_name=None and use_parquet=True, loads entire Silver dataset (280,632 rows)."""
+        """When province_name=None and use_parquet=True, loads entire Silver dataset (240,768 rows)."""
         df = common.load_merged(province_name=None, use_parquet=True)
         assert isinstance(df, pd.DataFrame)
         assert len(df) == EXPECTED_TOTAL_ROWS

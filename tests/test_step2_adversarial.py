@@ -3,7 +3,7 @@ test_step2_adversarial.py
 =========================
 Adversarial Stress Test & Deep Numerical Verification Harness for Step 2.
 Independently written by Challenger 1 to empirically stress-test Step 2 deliverables:
-1. Exhaustive numerical parity across all 280,632 rows x 30 columns vs data_test/cleaned_tedp_province_4y.csv.
+1. Exhaustive numerical parity across all 240,768 rows x 30 columns vs data_test/cleaned_tedp_province_4y.csv.
 2. Exact zero-difference assertion on pm25_gap_hours across all 11 provinces.
 3. Per-province numerical tolerance assertion (diff < 1e-5, verified at ~1e-14).
 4. Exhaustive meteorological feature parity vs data_test/weather_openmeteo_province_4y.csv.
@@ -38,8 +38,8 @@ TARGET_PROVINCES = [
     "Đà Nẵng",
 ]
 
-EXPECTED_HOURS_PER_PROVINCE = 25512
-EXPECTED_TOTAL_ROWS = 280632
+EXPECTED_HOURS_PER_PROVINCE = 21888
+EXPECTED_TOTAL_ROWS = 240768
 NUMERICAL_TOLERANCE = 1e-5
 
 
@@ -65,7 +65,7 @@ class TestStep2AdversarialParity:
     """Empirical adversarial verification tests for Step 2 Lakehouse Silver layer."""
 
     def test_01_total_row_count_and_cardinality(self, merged_province_data):
-        """Verifies exact 280,632 row count and 11 unique provinces match 1-to-1."""
+        """Verifies exact 240,768 row count and 11 unique provinces match 1-to-1."""
         merged, df_silver, df_csv = merged_province_data
         assert len(df_silver) == EXPECTED_TOTAL_ROWS, f"Silver rows {len(df_silver)} != {EXPECTED_TOTAL_ROWS}"
         assert len(df_csv) == EXPECTED_TOTAL_ROWS, f"Reference CSV rows {len(df_csv)} != {EXPECTED_TOTAL_ROWS}"
@@ -102,7 +102,7 @@ class TestStep2AdversarialParity:
         assert mismatches == 0, f"Mismatches in pm25_gap_hours: {mismatches}"
 
     def test_04_per_province_numerical_parity(self, merged_province_data):
-        """Validates all 11 provinces individually have exactly 25,512 continuous hours and diff < 1e-5."""
+        """Validates all 11 provinces individually have exactly 21,888 continuous hours and diff < 1e-5."""
         merged, _, _ = merged_province_data
 
         for province in TARGET_PROVINCES:

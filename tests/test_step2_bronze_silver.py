@@ -5,13 +5,13 @@ Verifies:
 - lakehouse_storage/silver/tedp_province/:
   - Static StructType schema (TimestampType, DoubleType, StringType).
   - Snappy Parquet partitioned by province_name.
-  - Exactly 11 provinces, exactly 25,512 continuous hourly timestamps per province.
-  - Total rows: exactly 280,632 rows.
+  - Exactly 11 provinces, exactly 21,888 continuous hourly timestamps per province.
+  - Total rows: exactly 240,768 rows.
   - Zero null values in pm25, pm10, aqi, datetime, province_name.
   - Numerical validation: absolute difference of pm25, pm10, aqi vs
     data_test/cleaned_tedp_province_4y.csv strictly < 1e-5.
 - lakehouse_storage/silver/weather_province/:
-  - Exactly 280,632 rows x 11 provinces.
+  - Exactly 240,768 rows x 11 provinces.
   - Numerical validation vs data_test/weather_openmeteo_province_4y.csv (< 1e-5).
 """
 
@@ -164,7 +164,7 @@ class TestStep2BronzeToSilver:
             )
 
     def test_silver_province_row_count_and_continuity(self):
-        """Verifies exactly 280,632 rows total and 25,512 continuous hourly rows per province."""
+        """Verifies exactly 240,768 rows total and 21,888 continuous hourly rows per province."""
         assert SILVER_PROVINCE_DIR.exists(), (
             f"Silver province directory not found: {SILVER_PROVINCE_DIR}."
         )
@@ -231,7 +231,7 @@ class TestStep2BronzeToSilver:
         )
 
     def test_silver_weather_province_integrity_and_tolerance(self):
-        """Verifies lakehouse_storage/silver/weather_province/ has 280,632 rows
+        """Verifies lakehouse_storage/silver/weather_province/ has 240,768 rows
 
         and matches data_test/weather_openmeteo_province_4y.csv with tolerance < 1e-5.
         """

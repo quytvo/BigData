@@ -4,7 +4,7 @@ Verifies:
 - lakehouse_storage/gold/global_ann_features/:
   - Static StructType schema.
   - Contains all 49 atmospheric features specified in train_global_ann.py.
-  - Sample count: exactly 280,104 rows (full) and 279,840 rows when filtered to target_time <= 2026-11-06 23:00:00.
+  - Sample count: exactly 240,240 rows (full) and 239,976 rows when filtered to target_time <= 2026-06-29 23:00:00.
   - Exactly 0 NaNs / Nulls across all 49 features and label y.
   - Numerical validation: absolute difference vs Pandas reference is strictly < 1e-5.
 - code/lakehouse/build_lakehouse_spark.py:
@@ -132,8 +132,8 @@ class TestStep3SilverToGold:
     def test_gold_features_sample_counts_and_boundaries(self):
         """Verifies exact sample count:
 
-        - Full dataset: exactly 280,104 rows (after 48h boundary trim on 25,512h).
-        - Filtered (target_time <= '2026-11-06 23:00:00'): exactly 279,840 rows.
+        - Full dataset: exactly 240,240 rows (after 48h boundary trim on 21,888h).
+        - Filtered (target_time <= '2026-06-29 23:00:00'): exactly 239,976 rows.
         """
         assert GOLD_FEATURES_DIR.exists(), (
             f"Gold features directory not found: {GOLD_FEATURES_DIR}."

@@ -1,3 +1,5 @@
+> **[Archival / Earlier-Iteration Note]** This document was authored during an earlier development iteration (some figures or early I_PM2.5 / 25,512h / 49-feature references may reflect pre-freeze milestones). For the verified **29/11/2026 final metrics (µg/m³, 240,768 Silver rows, Global ANN RMSE = 14.28 µg/m³, and CloudSim Plus 8.5.7 CLO5 results)**, refer to [README.md](../README.md), [docs/experimental_log.md](experimental_log.md), [docs/clo5_cloud_cost_tradeoff.md](clo5_cloud_cost_tradeoff.md), and [docs/ky_thuat_he_thong_giai_thich.md](ky_thuat_he_thong_giai_thich.md).
+
 # BẢNG MÔ TẢ DỮ LIỆU HỆ THỐNG DỰ BÁO BỤI MỊN PM2.5
 
 Tài liệu này cung cấp hồ sơ mô tả đầy đủ về nguồn dữ liệu, cấu trúc các tầng lưu trữ Medallion Lakehouse, phạm vi không gian–thời gian của 11 tỉnh thành, từ điển chi tiết 39 đặc trưng đầu vào, cơ chế phân chia tập huấn luyện–kiểm định–kiểm thử và các chỉ số kiểm toán chất lượng dữ liệu.

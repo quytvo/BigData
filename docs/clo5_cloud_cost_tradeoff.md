@@ -60,7 +60,7 @@ và [`storage_lifecycle.csv`](../output/cloudsim_benchmark/storage_lifecycle.csv
 
 ## 5. Quản trị Chi phí Cloud (Cost Governance & GCP Pricing Models)
 
-Để hoàn thiện mô hình vận hành **FinOps** trên Google Cloud (`asia-southeast1`) theo chuẩn `cost-optimization`:
+Để hoàn thiện mô hình vận hành **FinOps** trên Google Cloud (`asia-southeast1`):
 
 1. **Chiến lược định giá nâng cao (GCP Pricing Models):**
    - **Preemptible / Spot VMs (giảm `60%–80%`):** Phù hợp cho 2 worker VM ở pha `MAP` (`Silver → Gold`) trong `Config 4 (Elastic)` vì tác vụ MAP có tính idempotent (chạy lại an toàn nếu bị thu hồi).
@@ -82,4 +82,6 @@ và [`storage_lifecycle.csv`](../output/cloudsim_benchmark/storage_lifecycle.csv
    - **Single vs. Elastic (Pareto):** `Elastic (3 → 1)` rút ngắn **`997,7 giây` (~16,6 phút)** so với `Single` (`15.848,6s → 14.850,9s`) với mức tăng chi phí chỉ **`+$0,0031` (`+0,47%`)**, đồng thời rẻ hơn `Balanced` **`64,3%`**.
    - **Độ nhạy thời gian khởi động (`boot = 0s / 30s / 60s`):** Chênh lệch chi phí `Elastic vs. Single` chỉ dao động từ **`+0,09%`** (`boot=0s`) đến **`+0,85%`** (`boot=60s`).
    - **Độ nhạy mạng Cross-Zone (`cross_zone_io_usd_upper = $0,02585`):** Ngay cả ở cận trên khác zone, `Elastic` vẫn rẻ hơn `Balanced` **`63,4%`**.
-   - **Độ nhạy tăng tốc pha ANN (`5×` / `10×` qua GPU T4 hoặc LightGBM):** Khi pha `ANN` giảm `10×`, `Elastic (3 → 1)` tăng tốc tới **`1,49×`** so với `Single` (`3.021,9s → 2.024,2s`) trong khi vẫn rẻ hơn `Balanced` **`49,0%`**.
+   - **Độ nhạy tăng tốc pha huấn luyện (`5×` CPU thuật toán vs. `10×` GPU NVIDIA T4 có cộng đúng đơn giá GCP `asia-southeast1`):**
+     - *Tăng tốc `5×` thuần CPU (`$0,1472/h`, ví dụ LightGBM / tối ưu thuật toán):* `Elastic` tăng tốc `1,289×` (`4.447,1s → 3.449,4s`), phụ phí `+$0,0031` (`+1,69%`), tiết kiệm `-56,30%` so với `Balanced`.
+     - *Tăng tốc `10×` trên GPU NVIDIA T4 (`n1-standard-4` `$0,234/h` + `1× T4` `$0,420/h` = **`$0,6540/h`** cho VM 0, 2 worker `MAP` giữ `e2-standard-4` `$0,1472/h`):* `Elastic` không chỉ chạy nhanh hơn **`1,493×`** (`50,4 phút → 33,7 phút`) mà còn **RẺ HƠN `Single GPU` tới `-25,00%`** (`$0,4117` so với `$0,5490`, tiết kiệm `$0,1372/lần`) và rẻ hơn `Balanced` hỗn hợp (`$0,5335`) **`-22,82%`**, vì giải phóng 16,6 phút GPU nằm chờ trong pha Spark ETL!

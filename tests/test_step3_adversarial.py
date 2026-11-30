@@ -4,12 +4,12 @@ test_step3_adversarial.py
 Adversarial Stress Test & Deep Numerical Verification Harness for Step 3.
 Independently written by Challenger 1 to empirically stress-test Step 3 deliverables:
 1. Strict partition directory integrity & anti-collision verification (11 provinces, zero %20 duplicates).
-2. Per-province row count parity (exactly 25,464 rows each, total 280,104).
+2. Per-province row count parity (exactly 21,840 rows each, total 240,240).
 3. Zero-nulls & zero-NaNs audit across all 61 columns.
 4. Temporal continuity, 1-hour delta, and 48-hour boundary trimming (24h lookback + 24h lookahead).
 5. Deep numerical parity vs Pandas baseline across all 50 targets (49 features + y) with max error strictly < 1e-5.
 6. Domain and mathematical invariants (cyclic identities, normalized coordinates, one-hot exclusivity).
-7. Cutoff filter validation (279,840 rows matching ANN checkpoint).
+7. Cutoff filter validation (239,976 rows matching ANN checkpoint).
 8. Pure Catalyst AST conformance (zero Python UDFs, zero applyInPandas, zero inferSchema=True).
 9. Master lakehouse runner CLI interface validation.
 """
@@ -45,11 +45,11 @@ EXPECTED_PROVINCES = [
     "Hải Phòng", "Lâm Đồng", "Ninh Bình", "Quảng Ngãi", "Tây Ninh", "Đà Nẵng",
 ]
 
-EXPECTED_ROWS_PER_PROVINCE_FULL = 25464
-EXPECTED_TOTAL_ROWS_FULL = 280104
-EXPECTED_ROWS_PER_PROVINCE_FILTERED = 25440
-EXPECTED_TOTAL_ROWS_FILTERED = 279840
-CUTOFF_DATE_STR = "2026-11-06 23:00:00"
+EXPECTED_ROWS_PER_PROVINCE_FULL = 21840
+EXPECTED_TOTAL_ROWS_FULL = 240240
+EXPECTED_ROWS_PER_PROVINCE_FILTERED = 21816
+EXPECTED_TOTAL_ROWS_FILTERED = 239976
+CUTOFF_DATE_STR = "2026-06-29 23:00:00"
 NUMERICAL_TOLERANCE = 1e-5
 
 
@@ -65,18 +65,22 @@ class TestStep3AdversarialParity:
     """Adversarial stress test suite for Step 3 Gold feature engineering."""
 
     def test_01_partition_directory_integrity_and_anti_collision(self):
-        """Verifies exactly 11 partition directories exist with zero %20 duplicates or collisions."""
+        """Verifies exactly 11 partition directories exist with zero duplicate decoded names."""
+        import urllib.parse
+
         subdirs = [d for d in os.listdir(GOLD_FEATURES_DIR) if os.path.isdir(GOLD_FEATURES_DIR / d)]
         assert len(subdirs) == 11, f"Expected 11 partition subdirectories, found {len(subdirs)}: {subdirs}"
 
-        # Check for URL encoded collisions
-        collision_dirs = [d for d in subdirs if "%20" in d]
-        assert len(collision_dirs) == 0, f"Found URL-encoded collision directories in Gold: {collision_dirs}"
+        # Decode Hive URL-encoded partition names (e.g., %20) and verify zero duplicate collisions
+        decoded_names = [urllib.parse.unquote(d) for d in subdirs]
+        assert len(set(decoded_names)) == 11, (
+            f"Found duplicate decoded partition directories in Gold: {subdirs}"
+        )
 
-        # Verify exact partition directory naming
+        # Verify exact partition directory naming (after standard Hive URL unquoting)
         expected_partition_names = [f"province_name={p}" for p in EXPECTED_PROVINCES]
-        assert sorted(subdirs) == sorted(expected_partition_names), (
-            f"Partition subdirectories {sorted(subdirs)} do not match expected {sorted(expected_partition_names)}"
+        assert sorted(decoded_names) == sorted(expected_partition_names), (
+            f"Partition subdirectories {sorted(decoded_names)} do not match expected {sorted(expected_partition_names)}"
         )
 
         # Verify each partition contains valid snappy parquet
@@ -91,7 +95,7 @@ class TestStep3AdversarialParity:
                 assert "SNAPPY" in codec, f"Parquet file {pq_f} compression '{codec}' is not Snappy!"
 
     def test_02_strict_row_counts_per_province_and_total(self, gold_parquet_data):
-        """Verifies all 11 provinces have exactly 25,464 rows each and total is 280,104."""
+        """Verifies all 11 provinces have exactly 21,840 rows each and total is 240,240."""
         df = gold_parquet_data
         total_rows = len(df)
         assert total_rows == EXPECTED_TOTAL_ROWS_FULL, (
@@ -142,7 +146,7 @@ class TestStep3AdversarialParity:
             s_prov = df_silver[df_silver["province_name"] == prov].sort_values("datetime").reset_index(drop=True)
             g_prov = df[df["province_name"] == prov].sort_values("origin_time").reset_index(drop=True)
 
-            assert len(s_prov) == 25512, f"Silver rows for {prov} is {len(s_prov)}, expected 25,512"
+            assert len(s_prov) == 21888, f"Silver rows for {prov} is {len(s_prov)}, expected 21,888"
             assert len(g_prov) == EXPECTED_ROWS_PER_PROVINCE_FULL
 
             s_start = s_prov["datetime"].iloc[0]
@@ -243,7 +247,7 @@ class TestStep3AdversarialParity:
         assert df["station_idx"].min() == 0 and df["station_idx"].max() == 10
 
     def test_07_cutoff_filter_subset_validation(self, gold_parquet_data):
-        """Verifies filtering by cutoff date yields exactly 279,840 rows (25,440 per province)."""
+        """Verifies filtering by cutoff date yields exactly 239,976 rows (21,816 per province)."""
         df = gold_parquet_data
         cutoff_dt = pd.to_datetime(CUTOFF_DATE_STR)
         ts_target = pd.to_datetime(df["target_time"])

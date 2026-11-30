@@ -14,7 +14,7 @@ SPEC.loader.exec_module(MODULE)
 run = MODULE.run
 sys.path.insert(0, str(SCRIPT.parent))
 from run_cloudsim_plus import container_path
-from analyze_cloud_costs import analyze
+from analyze_cloud_costs import GPU_T4_VM_USD_PER_HOUR, analyze, write_sensitivity_analysis
 
 
 class CloudSimBenchmarkTest(unittest.TestCase):
@@ -206,6 +206,29 @@ class CloudSimBenchmarkTest(unittest.TestCase):
         self.assertAlmostEqual(
             MODULE.effective_task_seconds(5.6, None, 4.0, 4.0, 1.0), 1.4, places=6
         )
+
+    def test_sensitivity_analysis_prices_gpu_t4_accurately(self):
+        root = SCRIPT.parents[2]
+        source = root / "output/cloudsim_benchmark"
+        with tempfile.TemporaryDirectory(dir=root / "output") as temp:
+            folder = Path(temp)
+            comparison, _ = analyze(
+                source / "storage_benchmark.csv", source / "cloudsim_results.csv",
+                source / "workload_profile.csv", folder / "cost.csv",
+                folder / "lifecycle.csv", root / "lakehouse_storage/bronze",
+                root / "lakehouse_storage/silver/weather_province")
+            sens = write_sensitivity_analysis(
+                source / "workload_profile.csv", source / "storage_benchmark.csv",
+                comparison, folder / "sensitivity.csv")
+            by_scen = {r["scenario"]: r for r in sens}
+            gpu_row = by_scen["ann_10x_faster_gpu_t4_priced"]
+            self.assertAlmostEqual(gpu_row["vm0_usd_per_hour"], GPU_T4_VM_USD_PER_HOUR, places=4)
+            self.assertAlmostEqual(gpu_row["worker_usd_per_hour"], 0.1472, places=4)
+            self.assertGreater(gpu_row["vm0_usd_per_hour"], gpu_row["worker_usd_per_hour"])
+            # Offloading MAP to cheap CPU workers makes Elastic GPU cheaper than Single GPU
+            self.assertLess(gpu_row["elastic_cost_usd"], gpu_row["single_cost_usd"])
+            self.assertLess(gpu_row["elastic_cost_usd"], gpu_row["balanced_cost_usd"])
+            self.assertGreater(gpu_row["elastic_speedup_vs_single"], 1.45)
 
 
 if __name__ == "__main__":

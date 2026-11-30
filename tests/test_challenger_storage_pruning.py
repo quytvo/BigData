@@ -108,9 +108,9 @@ class TestAdversarialStorageAndPruning:
         table = scanner.to_table()
         total_rows = table.num_rows
 
-        # In full 280,104 rows, each province has exactly 25,464 rows
-        assert total_rows == 25464, (
-            f"Expected exactly 25,464 rows for '{target_prov}', got {total_rows}"
+        # In full 240,240 rows, each province has exactly 21,840 rows
+        assert total_rows == 21840, (
+            f"Expected exactly 21,840 rows for '{target_prov}', got {total_rows}"
         )
 
         # Verify only fragments containing Hà Nội were scanned
@@ -119,7 +119,9 @@ class TestAdversarialStorageAndPruning:
             f"Expected exactly 1 partition fragment for '{target_prov}', found {len(matching_fragments)}"
         )
         frag_path = str(matching_fragments[0].path)
-        assert "H%C3%A0%20N%E1%BB%99i" in frag_path or "Hà Nội" in frag_path, (
+        import urllib.parse
+        decoded_frag = urllib.parse.unquote(frag_path)
+        assert "Hà Nội" in decoded_frag, (
             f"Unexpected fragment scanned for filter '{target_prov}': {frag_path}"
         )
 
@@ -147,15 +149,15 @@ class TestAdversarialStorageAndPruning:
                 f"Expected 'Hà Nội' in PartitionFilters, got: {executed_plan}"
             )
 
-            # Check row count
+            # Check row count (240,240 Gold rows / 11 provinces = 21,840 per province)
             count = filtered_df.count()
-            assert count == 25464, f"Expected 25,464 rows for 'Hà Nội', got {count}"
+            assert count == 21840, f"Expected 21,840 rows for 'Hà Nội', got {count}"
 
             # Test multi-partition pruning: Hà Nội and Đà Nẵng
             multi_df = df.filter(F.col("province_name").isin("Hà Nội", "Đà Nẵng"))
             multi_plan = multi_df._jdf.queryExecution().executedPlan().toString()
             assert "PartitionFilters" in multi_plan
-            assert multi_df.count() == 25464 * 2
+            assert multi_df.count() == 21840 * 2
 
             # Test non-existent province returns 0 rows without error
             none_df = df.filter(F.col("province_name") == "NonExistentProvince")

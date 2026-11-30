@@ -46,18 +46,18 @@ DOCKERFILE_SPARK_ROOT = PROJECT_ROOT / "Dockerfile.spark"
 DOCKERFILE_SPARK_CODE = CODE_DIR / "lakehouse" / "Dockerfile.spark"
 
 # ==============================================================================
-# Ground Truth Constants
+# Ground Truth Constants (Synchronized to 01/01/2024 - 30/06/2026 ERA5 Baseline)
 # ==============================================================================
 EXPECTED_PROVINCE_COUNT = 11
-EXPECTED_HOURS_PER_PROVINCE = 25512
-EXPECTED_TOTAL_SILVER_ROWS = 280632  # 11 * 25512
-START_TIMESTAMP = "2023-12-11 00:00:00"
-END_TIMESTAMP = "2026-11-07 23:00:00"
+EXPECTED_HOURS_PER_PROVINCE = 21888
+EXPECTED_TOTAL_SILVER_ROWS = 240768  # 11 * 21888
+START_TIMESTAMP = "2024-01-01 00:00:00"
+END_TIMESTAMP = "2026-06-30 23:00:00"
 
 # Gold dataset row counts
-EXPECTED_GOLD_ROWS_FULL = 280104  # (25512 - 48 boundary rows) * 11
-EXPECTED_GOLD_ROWS_FILTERED = 279840  # (25488 - 48 boundary rows) * 11
-CUTOFF_FILTER_TIMESTAMP = "2026-11-06 23:00:00"
+EXPECTED_GOLD_ROWS_FULL = 240240  # (21888 - 48 boundary rows) * 11
+EXPECTED_GOLD_ROWS_FILTERED = 239976  # (21864 - 48 boundary rows) * 11
+CUTOFF_FILTER_TIMESTAMP = "2026-06-29 23:00:00"
 
 NUMERICAL_TOLERANCE = 1e-5
 
@@ -201,6 +201,8 @@ def assert_temporal_continuity(
         actual_times = pd.to_datetime(prov_df[datetime_col])
         if getattr(actual_times.dt, "tz", None) is not None:
             actual_times = actual_times.dt.tz_convert("UTC").dt.tz_localize(None)
+        # Normalize to ns resolution to avoid Pandas 2.0.3 diff() bug on datetime64[us]
+        actual_times = actual_times.astype("datetime64[ns]")
         # Check start and end
         assert str(actual_times.iloc[0]) == start_time, (
             f"Province '{prov}' start time is {actual_times.iloc[0]}, expected {start_time}."

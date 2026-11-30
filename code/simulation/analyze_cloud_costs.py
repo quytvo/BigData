@@ -23,6 +23,8 @@ BOOT_DISK_GB = 30.0          # Standard 30 GB boot disk per VM
 HOURS_PER_MONTH = 730.0
 GCS_CLASS_A_PER_10K = 0.005  # Write/list operations (Standard)
 GCS_CLASS_B_PER_10K = 0.0004 # Read operations (Standard)
+# GCP asia-southeast1 On-Demand GPU VM: n1-standard-4 ($0.234/h) + 1x NVIDIA T4 ($0.420/h)
+GPU_T4_VM_USD_PER_HOUR = 0.6540
 MB_PER_GB = 1000.0
 MB_PER_GIB = 1024.0 * 1024.0 / 1000.0
 SCALES = {"1x": 1, "10x": 10, "50x": 50}
@@ -230,6 +232,8 @@ def write_sensitivity_analysis(profile_path: Path, storage_path: Path,
             analysis_group="single_vs_elastic_pareto",
             scenario=f"{scale}_measured_same_zone",
             scale=scale,
+            vm0_usd_per_hour=round(float(VM["single"][3]), 4),
+            worker_usd_per_hour=round(float(VM["single"][3]), 4),
             single_makespan_sec=round(float(s_row["makespan_sec"]), 2),
             elastic_makespan_sec=round(float(e_row["makespan_sec"]), 2),
             balanced_makespan_sec=round(float(b_row["makespan_sec"]), 2),
@@ -243,7 +247,7 @@ def write_sensitivity_analysis(profile_path: Path, storage_path: Path,
             elastic_savings_vs_balanced_pct=round(100.0 * (1.0 - float(e_row["compute_usd_per_run"]) / float(b_row["compute_usd_per_run"])), 2),
         ))
 
-    # 2. 50x parameter sensitivity: boot_sec, cross-zone network, ANN acceleration (5x / 10x)
+    # 2. 50x parameter sensitivity: boot_sec, cross-zone network, CPU algo 5x, GPU T4 10x (priced)
     factor = 50
     sample = io[("50x", "parquet")]
     query_sec = number(sample, "query_1prov_latency_ms") / 1000.0
@@ -251,30 +255,39 @@ def write_sensitivity_analysis(profile_path: Path, storage_path: Path,
     sku, cores, _, usd_hour, _ = VM["single"]
     cross_zone_50x = float(comp_idx[("50x", "elastic")]["cross_zone_io_usd_upper"])
 
+    # (label, boot_s, ann_accel, extra_net_usd, vm0_usd_hour, worker_usd_hour)
+    # GPU T4 scenario charges VM 0 at real GCP asia-southeast1 pricing (n1-standard-4 $0.234/h + T4 $0.420/h = $0.654/h)
+    # while keeping short idempotent MAP workers on CPU e2-standard-4 ($0.1472/h).
     variants = [
-        ("boot_0s_prewarmed", 0.0, 1.0, 0.0),
-        ("boot_30s_baseline", 30.0, 1.0, 0.0),
-        ("boot_60s_cold_start", 60.0, 1.0, 0.0),
-        ("cross_zone_network_upper", 30.0, 1.0, cross_zone_50x),
-        ("ann_5x_faster_lightgbm_or_gpu", 30.0, 5.0, 0.0),
-        ("ann_10x_faster_gpu_t4", 30.0, 10.0, 0.0),
+        ("boot_0s_prewarmed", 0.0, 1.0, 0.0, usd_hour, usd_hour),
+        ("boot_30s_baseline", 30.0, 1.0, 0.0, usd_hour, usd_hour),
+        ("boot_60s_cold_start", 60.0, 1.0, 0.0, usd_hour, usd_hour),
+        ("cross_zone_network_upper", 30.0, 1.0, cross_zone_50x, usd_hour, usd_hour),
+        ("ann_5x_faster_cpu_algorithmic", 30.0, 5.0, 0.0, usd_hour, usd_hour),
+        ("ann_10x_faster_gpu_t4_priced", 30.0, 10.0, 0.0, GPU_T4_VM_USD_PER_HOUR, usd_hour),
     ]
-    for label, boot_s, ann_accel, extra_net_usd in variants:
+    for label, boot_s, ann_accel, extra_net_usd, vm0_rate, worker_rate in variants:
         s_map_end, _, _ = schedule(tasks, cores, 1, factor, query_sec, scanned_mb, 1000.0)
         e_map_end, e_loads, _ = schedule(tasks, cores, 3, factor, query_sec, scanned_mb, 1000.0)
         ann_sec = effective_task_seconds(ann_cpu, ann_wall, ann_alloc, cores, 1.0) * factor / ann_accel
         s_ms = boot_s + s_map_end + ann_sec
         e_ms = boot_s + e_map_end + ann_sec
-        s_cost = max(60.0, math.ceil(s_ms)) * usd_hour / 3600.0
-        b_cost = 3 * max(60.0, math.ceil(e_ms)) * usd_hour / 3600.0 + extra_net_usd
+        s_cost = max(60.0, math.ceil(s_ms)) * vm0_rate / 3600.0
+        b_cost = max(60.0, math.ceil(e_ms)) * (vm0_rate + 2.0 * worker_rate) / 3600.0 + extra_net_usd
         e_active = [boot_s + ld for ld in e_loads]
         e_active[0] = e_ms
-        e_cost = sum(max(60.0, math.ceil(sec)) * usd_hour / 3600.0 for sec in e_active) + extra_net_usd
+        e_cost = (
+            max(60.0, math.ceil(e_active[0])) * vm0_rate / 3600.0
+            + sum(max(60.0, math.ceil(sec)) * worker_rate / 3600.0 for sec in e_active[1:])
+            + extra_net_usd
+        )
         cost_delta = e_cost - s_cost
         rows.append(dict(
             analysis_group="50x_sensitivity",
             scenario=label,
             scale="50x",
+            vm0_usd_per_hour=round(vm0_rate, 4),
+            worker_usd_per_hour=round(worker_rate, 4),
             single_makespan_sec=round(s_ms, 2),
             elastic_makespan_sec=round(e_ms, 2),
             balanced_makespan_sec=round(e_ms, 2),
