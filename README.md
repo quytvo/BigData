@@ -115,9 +115,9 @@ Execution proof is saved in [output/pytest_execution_log.txt](output/pytest_exec
 | [docs/clo5_cloud_cost_tradeoff.md](docs/clo5_cloud_cost_tradeoff.md) | CLO5 cloud cost–performance trade-offs, Amdahl's Law analysis, FinOps governance, and GPU T4 sensitivity |
 | [docs/cloudsim_benchmark.md](docs/cloudsim_benchmark.md) | CloudSim Plus 8.5.7 calibration methodology, VM specifications, and billing assumptions |
 | [docs/ky_thuat_he_thong_giai_thich.md](docs/ky_thuat_he_thong_giai_thich.md) | Conceptual academic guide explaining all 30 core techniques used in the project (Vietnamese, non-code prose) |
+| [docs/huong_dan_nhom_va_ban_do_code.md](docs/huong_dan_nhom_va_ban_do_code.md) | Team onboarding handbook, end-to-end file/line code map, per-member Q&A guide, and 15 locked metrics cheatsheet (Vietnamese) |
 | [docs/context.md](docs/context.md) | Original course project specification and deliverables checklist |
-
-*(Other early-iteration planning files under `docs/` carry archival headers pointing to the synchronized `29/11/2026` documents above.)*
+| [docs/figures/](docs/figures/) | Publication-grade 300-DPI English charts (`29/11/2026` baseline: EDA, 11-province test evaluation, CloudSim 50x trade-off) |
 
 ---
 
