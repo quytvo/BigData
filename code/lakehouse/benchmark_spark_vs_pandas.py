@@ -76,10 +76,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("AirQualityLakehouse.Benchmark")
 
-# Canonical Benchmark Constants
-EXPECTED_ROWS_1X = 280632
-EXPECTED_ROWS_10X = 2806320
-EXPECTED_ROWS_50X = 14031600
+# Canonical Benchmark Constants (01/2024 -> 06/2026: 11 provinces x 21,888 hours = 240,768 rows)
+EXPECTED_ROWS_1X = 240768
+EXPECTED_ROWS_10X = 2407680
+EXPECTED_ROWS_50X = 12038400
 
 SCALE_FACTORS = {
     "1x": 1,

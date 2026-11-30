@@ -14,7 +14,7 @@ SPEC.loader.exec_module(MODULE)
 run = MODULE.run
 sys.path.insert(0, str(SCRIPT.parent))
 from run_cloudsim_plus import container_path
-from analyze_cloud_costs import analyze
+from analyze_cloud_costs import GPU_T4_VM_USD_PER_HOUR, analyze, write_sensitivity_analysis
 
 
 class CloudSimBenchmarkTest(unittest.TestCase):
@@ -55,17 +55,66 @@ class CloudSimBenchmarkTest(unittest.TestCase):
                                              selected_provinces="|".join(names),
                                              query_province=names[0]))
             rows = run(profile, storage, output, 1000, 30, 1)
-            self.assertEqual(len(rows), 9)
+            self.assertEqual(len(rows), 12)
             self.assertTrue(output.exists())
-            self.assertEqual(rows[0]["speedup"], 1)
+            by_key = {(r["scale"], r["config"]): r for r in rows}
+            self.assertEqual(by_key[("1x", "single")]["speedup"], 1)
             self.assertTrue(all(row["simulation_engine"] == "analytic estimate" for row in rows))
-            self.assertLess(rows[1]["makespan_sec"], rows[0]["makespan_sec"])
-            self.assertLess(rows[2]["makespan_sec"], rows[1]["makespan_sec"])
-            self.assertGreaterEqual(rows[2]["simulated_cost_usd"],
-                                    9 * 60 * 0.4578 / 3600)
+            self.assertLess(by_key[("1x", "balanced")]["makespan_sec"], by_key[("1x", "single")]["makespan_sec"])
+            self.assertLess(by_key[("1x", "max_parallel")]["makespan_sec"], by_key[("1x", "balanced")]["makespan_sec"])
+            self.assertGreaterEqual(by_key[("1x", "max_parallel")]["simulated_cost_usd"],
+                                    9 * 60 * 0.1472 / 3600)
+            # At 50x (above 60s billing floor), elastic matches balanced makespan at lower cost & higher CPU efficiency
+            self.assertEqual(by_key[("50x", "elastic")]["makespan_sec"], by_key[("50x", "balanced")]["makespan_sec"])
+            self.assertLess(by_key[("50x", "elastic")]["simulated_cost_usd"], by_key[("50x", "balanced")]["simulated_cost_usd"])
+            self.assertGreater(by_key[("50x", "elastic")]["cpu_efficiency_pct"], by_key[("50x", "balanced")]["cpu_efficiency_pct"])
             self.assertEqual({r["scale"] for r in rows}, {"1x", "10x", "50x"})
             with self.assertRaisesRegex(ValueError, "Storage row count differs"):
                 MODULE.read_storage(storage, set(names), expected_rows=901)
+
+    def test_eleven_provinces_dynamic_vm_count_and_lag48_dropna(self):
+        with tempfile.TemporaryDirectory(dir=SCRIPT.parents[2] / "output") as temp:
+            folder = Path(temp)
+            profile = folder / "profile11.csv"
+            storage = folder / "storage11.csv"
+            output = folder / "results11.csv"
+            names = [f"Province_{i}" for i in range(11)]
+            with profile.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["task_stage", "province_name",
+                    "total_cpu_time_sec", "output_size_mb", "input_rows", "output_rows",
+                    "measurement_source", "selected_provinces"])
+                writer.writeheader()
+                for i, name in enumerate(names):
+                    writer.writerow(dict(task_stage="MAP_DATA_PREP", province_name=name,
+                        total_cpu_time_sec=10 + i, output_size_mb=4.5,
+                        input_rows=200, output_rows=180,
+                        measurement_source="measured", selected_provinces="|".join(names)))
+                # ANN input_rows accounts for 24 pm25_lag48=NULL rows dropped per province
+                writer.writerow(dict(task_stage="REDUCE_ANN_FULL_TRAIN",
+                    province_name="ALL_11_PROVINCES", total_cpu_time_sec=500,
+                    output_size_mb=0, input_rows=11 * (180 - 24), output_rows=11 * (180 - 24),
+                    measurement_source="measured", selected_provinces="|".join(names)))
+            with storage.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["scale", "format", "engine",
+                    "query_1prov_latency_ms", "bytes_scanned_mb", "row_count",
+                    "measurement_source", "selected_provinces", "query_province"])
+                writer.writeheader()
+                for scale in ("1x", "10x", "50x"):
+                    for fmt in ("CSV", "Parquet"):
+                        writer.writerow(dict(scale=scale, format=fmt, engine="Spark",
+                                             query_1prov_latency_ms=200, bytes_scanned_mb=1.0,
+                                             row_count=2200 * int(scale[:-1]),
+                                             measurement_source="measured",
+                                             selected_provinces="|".join(names),
+                                             query_province=names[0]))
+            rows = run(profile, storage, output, 1000, 30, 1)
+            by_key = {(r["scale"], r["config"]): r for r in rows}
+            self.assertEqual(len(rows), 12)
+            self.assertEqual(by_key[("1x", "max_parallel")]["vm_count"], 11)
+            self.assertGreaterEqual(by_key[("1x", "max_parallel")]["simulated_cost_usd"],
+                                    11 * 60 * 0.1472 / 3600)
+            self.assertLess(by_key[("1x", "elastic")]["simulated_cost_usd"],
+                            by_key[("1x", "balanced")]["simulated_cost_usd"])
 
     def test_network_transfer_only_crosses_vms_for_gold_output(self):
         tasks = [MODULE.Task("A", 10, 10)]
@@ -124,18 +173,62 @@ class CloudSimBenchmarkTest(unittest.TestCase):
                 source / "workload_profile.csv", folder / "cost.csv",
                 folder / "lifecycle.csv", root / "lakehouse_storage/bronze",
                 root / "lakehouse_storage/silver/weather_province")
-            self.assertEqual((len(rows), len(lifecycle)), (9, 9))
+            self.assertIn(len(rows), (9, 12))
+            self.assertEqual(len(lifecycle), 9)
             self.assertTrue(all(r["same_region_same_zone_io_usd_per_run"] == 0 for r in rows))
             self.assertTrue(all(not r["min_60s_billing_binds"] for r in rows))
             for scale in ("1x", "10x", "50x"):
-                single, balanced, maximum = [r for r in rows if r["scale"] == scale]
+                by_cfg = {r["config"]: r for r in rows if r["scale"] == scale}
+                balanced = by_cfg["balanced"]
+                maximum = by_cfg["max_parallel"]
                 self.assertGreater(maximum["marginal_compute_usd_per_minute_saved"],
                                    balanced["marginal_compute_usd_per_minute_saved"])
+                if "elastic" in by_cfg:
+                    elastic = by_cfg["elastic"]
+                    self.assertLess(elastic["compute_usd_per_run"], balanced["compute_usd_per_run"])
+                    self.assertLess(elastic["marginal_compute_usd_per_minute_saved"],
+                                    balanced["marginal_compute_usd_per_minute_saved"])
                 self.assertAlmostEqual(
                     balanced["steady_month_one_run_total_usd"],
                     balanced["compute_usd_per_run"] + balanced["steady_storage_usd_per_month"],
                     places=7)
+                self.assertGreater(balanced["boot_disk_usd_per_run"], 0)
+                self.assertGreater(balanced["gcs_ops_usd_per_run"], 0)
+                self.assertIn("vcpu_allocation_efficiency_pct", balanced)
             self.assertEqual([r["months"] for r in lifecycle[:3]], [14, 1, 13])
+
+    def test_wall_time_calibration_avoids_ideal_scaling_assumption(self):
+        # 5.6s CPU on 4 vCPU with 3.0s measured wall time must use 3.0s (not 5.6/4 = 1.4s)
+        self.assertAlmostEqual(
+            MODULE.effective_task_seconds(5.6, 3.0, 4.0, 4.0, 1.0), 3.0, places=6
+        )
+        # Fallback to cpu_seconds / target_cores when wall_seconds is missing
+        self.assertAlmostEqual(
+            MODULE.effective_task_seconds(5.6, None, 4.0, 4.0, 1.0), 1.4, places=6
+        )
+
+    def test_sensitivity_analysis_prices_gpu_t4_accurately(self):
+        root = SCRIPT.parents[2]
+        source = root / "output/cloudsim_benchmark"
+        with tempfile.TemporaryDirectory(dir=root / "output") as temp:
+            folder = Path(temp)
+            comparison, _ = analyze(
+                source / "storage_benchmark.csv", source / "cloudsim_results.csv",
+                source / "workload_profile.csv", folder / "cost.csv",
+                folder / "lifecycle.csv", root / "lakehouse_storage/bronze",
+                root / "lakehouse_storage/silver/weather_province")
+            sens = write_sensitivity_analysis(
+                source / "workload_profile.csv", source / "storage_benchmark.csv",
+                comparison, folder / "sensitivity.csv")
+            by_scen = {r["scenario"]: r for r in sens}
+            gpu_row = by_scen["ann_10x_faster_gpu_t4_priced"]
+            self.assertAlmostEqual(gpu_row["vm0_usd_per_hour"], GPU_T4_VM_USD_PER_HOUR, places=4)
+            self.assertAlmostEqual(gpu_row["worker_usd_per_hour"], 0.1472, places=4)
+            self.assertGreater(gpu_row["vm0_usd_per_hour"], gpu_row["worker_usd_per_hour"])
+            # Offloading MAP to cheap CPU workers makes Elastic GPU cheaper than Single GPU
+            self.assertLess(gpu_row["elastic_cost_usd"], gpu_row["single_cost_usd"])
+            self.assertLess(gpu_row["elastic_cost_usd"], gpu_row["balanced_cost_usd"])
+            self.assertGreater(gpu_row["elastic_speedup_vs_single"], 1.45)
 
 
 if __name__ == "__main__":

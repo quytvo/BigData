@@ -1,30 +1,10 @@
 """
-Tải dữ liệu thời tiết theo giờ từ Open-Meteo (thư viện openmeteo-requests)
-cho từng NÚT trong file TEDP đã đồng bộ (bản trung bình tỉnh: 1 nút = 1 tỉnh,
-toạ độ = trọng tâm các trạm thành viên), đồng bộ khung thời gian với TEDP.
+Wrapper đồng bộ dữ liệu thời tiết lịch sử theo tỉnh cho giai đoạn 01/2024–06/2026.
 
-Khung thời gian: đọc trực tiếp từ file TEDP (t_min -> t_max) -> luôn khớp với
-cửa sổ 4 năm đã chọn ở sync_tedp_province.py.
-
-Nguồn (WEATHER_API):
-    - "archive" (mặc định): Historical Weather API = tái phân tích ERA5 — cùng
-      họ dữ liệu với KnowAir [REF: previous_project]. ERA5 trễ ~5 ngày nên các
-      giờ cuối còn thiếu sẽ được bù từ Historical Forecast API (cột weather_source
-      ghi rõ nguồn từng dòng).
-    - "forecast": Historical Forecast API (nguồn đã dùng cho bản 120 ngày).
-
-Biến lấy về (hourly):
-    - temperature_2m        : nhiệt độ 2m (°C)
-    - relative_humidity_2m  : độ ẩm tương đối 2m (%)
-    - dew_point_2m          : điểm sương 2m (°C)
-    - surface_pressure      : áp suất khí quyển bề mặt (hPa)
-    - precipitation         : lượng mưa (mm)
-    - wind_speed_10m        : tốc độ gió 10m (m/s)
-    - wind_direction_10m    : hướng gió 10m (°)
-    - boundary_layer_height : độ cao lớp biên (m)
-
-Cài đặt:
-    pip install openmeteo-requests pandas
+Mặc định (`WEATHER_BACKEND=era5_cds`), `main()` ủy quyền trực tiếp sang
+`fetch_era5_cds_weather.main()` để tải/trích xuất dữ liệu ERA5 (Copernicus CDS
+`reanalysis-era5-single-levels`) cho 11 trọng tâm tỉnh vào
+`data_test/weather_openmeteo_province_4y.csv` (`weather_source="era5_cds"`).
 
 Chạy:
     python code/crawl_data/fetch_openmeteo_weather.py
@@ -37,9 +17,9 @@ import time
 from pathlib import Path
 
 # Fix encoding cho terminal Windows (cp1258 khong ho tro unicode tieng Viet)
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+if hasattr(sys.stdout, "buffer") and getattr(sys.stdout, "encoding", "").lower() != "utf-8":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-import openmeteo_requests
 import pandas as pd
 
 # ============================================================
@@ -92,6 +72,10 @@ MAX_RETRIES = 4
 STATION_COLS = ["station_id", "station_code", "station_name", "province_name", "latitude", "longitude"]
 
 
+FIXED_START_LOCAL = pd.Timestamp(os.getenv("WEATHER_START_DATETIME", "2024-01-01 00:00:00"))
+FIXED_END_LOCAL = pd.Timestamp(os.getenv("WEATHER_END_DATETIME", "2026-06-30 23:00:00"))
+
+
 def load_tedp_info(csv_path):
     if not Path(csv_path).exists():
         raise FileNotFoundError(f"Không tìm thấy {csv_path} -> chạy sync_tedp_province.py trước")
@@ -103,8 +87,8 @@ def load_tedp_info(csv_path):
         parse_dates=["datetime"],
     )
 
-    t_min = df["datetime"].min()
-    t_max = df["datetime"].max()
+    t_min = max(df["datetime"].min(), FIXED_START_LOCAL)
+    t_max = min(df["datetime"].max(), FIXED_END_LOCAL)
 
     # Mỗi nút 1 dòng với toạ độ của nút
     stations = (
@@ -118,10 +102,18 @@ def load_tedp_info(csv_path):
 
 
 # ============================================================
-# 2. GỌI OPEN-METEO (1 NÚT x 1 KHỐI THỜI GIAN / REQUEST)
+# 2. GỌI OPEN-METEO LEGACY (CHỈ KHI WEATHER_BACKEND=openmeteo)
 # ============================================================
 
-client = openmeteo_requests.Client()
+_client = None
+
+
+def get_openmeteo_client():
+    global _client
+    if _client is None:
+        import openmeteo_requests
+        _client = openmeteo_requests.Client()
+    return _client
 
 
 def fetch_one(api, lat, lon, start_date, end_date):
@@ -135,6 +127,7 @@ def fetch_one(api, lat, lon, start_date, end_date):
         "wind_speed_unit": "ms",
     }
 
+    client = get_openmeteo_client()
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             return client.weather_api(API_URLS[api], params=params)[0]
@@ -172,6 +165,12 @@ def response_to_df(response, station_row):
         inclusive="left",
     )
     local_time = (time_index + utc_offset).tz_localize(None)
+
+    n_vars = hourly.VariablesLength()
+    if n_vars != len(HOURLY_VARS):
+        raise ValueError(
+            f"Open-Meteo schema mismatch: nhận {n_vars} biến, kỳ vọng {len(HOURLY_VARS)} ({HOURLY_VARS})"
+        )
 
     data = {"datetime": local_time}
     for i, var in enumerate(HOURLY_VARS):
@@ -235,6 +234,18 @@ def fill_missing_from_forecast(weather, stations):
 # ============================================================
 
 def main():
+    backend = os.getenv("WEATHER_BACKEND", "era5_cds").strip().lower()
+    if backend == "era5_cds":
+        current_dir = Path(__file__).resolve().parent
+        if str(current_dir) not in sys.path:
+            sys.path.insert(0, str(current_dir))
+        import fetch_era5_cds_weather
+        print("[BACKEND] WEATHER_BACKEND=era5_cds -> ủy quyền sang fetch_era5_cds_weather.main()")
+        fetch_era5_cds_weather.main()
+        return
+    if backend != "openmeteo":
+        raise ValueError(f"WEATHER_BACKEND không hỗ trợ: {backend!r} (chọn 'era5_cds' hoặc 'openmeteo')")
+
     if WEATHER_API not in API_URLS:
         raise ValueError(f"WEATHER_API phải là một trong {list(API_URLS)}")
 
@@ -298,13 +309,13 @@ def main():
 
     print(f"\nĐã lưu {len(weather):,} dòng -> {OUTPUT_CSV}")
 
-    # Nếu còn thiếu boundary_layer_height và đã có file NetCDF trong era5_cds_blh -> tự động điền luôn
-    if int(weather["boundary_layer_height"].isna().sum()) > 0:
-        current_dir = Path(__file__).resolve().parent
-        if str(current_dir) not in sys.path:
-            sys.path.insert(0, str(current_dir))
-        import fill_era5_blh_cds
-        fill_era5_blh_cds.main()
+    # Nếu còn thiếu boundary_layer_height ở chế độ Open-Meteo legacy, cảnh báo rõ để dùng ERA5 CDS
+    n_blh_na = int(weather["boundary_layer_height"].isna().sum())
+    if n_blh_na > 0:
+        print(
+            f"[WARN] Còn {n_blh_na:,} dòng thiếu boundary_layer_height ở chế độ WEATHER_BACKEND=openmeteo. "
+            "Hãy chạy `python code/crawl_data/fetch_era5_cds_weather.py` (hoặc mặc định WEATHER_BACKEND=era5_cds) để đồng bộ đủ 8 biến."
+        )
     else:
         print("Số giá trị thiếu theo biến (phải = 0 thì training mới chạy):")
         print(weather[HOURLY_VARS].isna().sum().to_string())

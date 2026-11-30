@@ -16,3 +16,10 @@ __pycache__/
 /code/simulation/cloudsim_plus/target/
 /output/cloudsim_benchmark/cloudsim_plan.csv
 /output/cloudsim_benchmark/cloudsim_events.csv
+/.licenses
+/.pytest_cache
+cao_final
+/báo cáo
+/paper_output
+/.agents
+*.nc

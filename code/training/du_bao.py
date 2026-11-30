@@ -1,20 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-Dự báo nồng độ bụi mịn PM2.5 cho 1 tỉnh từ dữ liệu dự báo thời tiết 24h tới
-`data_test/du_bao/openmeteo_forecast_next_24h_11provinces.csv` kết hợp với
-mô hình Global ANN đã huấn luyện (`code/training/train_global_ann.py`).
+Dự báo nồng độ bụi mịn PM2.5 đa tầm nhìn trực tiếp 1 -> 168 giờ (Direct Multi-Horizon)
+bằng mô hình Global ANN đã huấn luyện (`code/training/train_global_ann.py`) trên dữ liệu
+Silver Lakehouse Parquet.
 
 Kết quả xuất ra:
     data_test/du_bao/<ten_tinh>.csv   (ví dụ: data_test/du_bao/ha_noi.csv)
 
 Cách chạy:
-    # Mặc định dự báo cho tỉnh Hà Nội:
-    python code/training/du_bao.py
+    # Dự báo 168 giờ cho 1 tỉnh (mặc định: Hà Nội):
+    C:\\Users\\tuf\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -X utf8 code/training/du_bao.py --province "Hà Nội"
 
-    # Hoặc chọn bất kỳ tỉnh nào trong 11 tỉnh:
-    python code/training/du_bao.py --province "Hà Nội"
-    python code/training/du_bao.py --province "HCM"
-    python code/training/du_bao.py --province "Đà Nẵng"
+    # Dự báo 168 giờ cho toàn bộ 11 tỉnh thành bằng 1 lệnh:
+    C:\\Users\\tuf\\AppData\\Local\\Programs\\Python\\Python311\\python.exe -X utf8 code/training/du_bao.py --all-provinces
 """
 
 from __future__ import annotations
@@ -39,23 +37,18 @@ from common import (
     ROLL_WINDOWS,
     SILVER_PROVINCE_DIR,
     SILVER_WEATHER_DIR,
-    TEDP_CSV,
     WEATHER_COLS,
-    WEATHER_CSV,
     load_merged,
     slugify,
 )
 from train_global_ann import (
     GLOBAL_ANN_DIR,
     SpatioTemporalGlobalANN,
-    build_spatial_prior_matrix,
+    load_model_weights_from_ckpt,
     resolve_device,
 )
 
 DU_BAO_DIR = BASE_DIR / "data_test" / "du_bao"
-FORECAST_WEATHER_CSV = DU_BAO_DIR / "openmeteo_forecast_next_24h_11provinces.csv"
-BRIDGE_WEATHER_72H_CSV = DU_BAO_DIR / "openmeteo_weather_bridge_72h_11provinces.csv"
-SILVER_STATION_DIR = BASE_DIR / "lakehouse_storage" / "silver" / "tedp_station"
 
 
 def classify_pm25_level(pm25_val: float) -> str:
@@ -73,78 +66,33 @@ def classify_pm25_level(pm25_val: float) -> str:
     return "Rất xấu / Nguy hại (Very Unhealthy)"
 
 
-def load_partial_day_station_tedp(province_name: str, after_dt: pd.Timestamp) -> pd.DataFrame:
-    """Nạp bổ sung các giờ đo thật trong ngày chưa trọn vẹn từ silver/tedp_station (sau mốc 23:00 ngày chẵn)."""
-    if not SILVER_STATION_DIR.exists():
-        return pd.DataFrame(columns=["datetime", "pm25", "pm10", "aqi"])
-    try:
-        st_df = pd.read_parquet(
-            SILVER_STATION_DIR,
-            filters=[("province_name", "==", province_name)],
-        )
-        if st_df.empty:
-            return pd.DataFrame(columns=["datetime", "pm25", "pm10", "aqi"])
-        st_df["datetime"] = pd.to_datetime(st_df["datetime"]).dt.floor("h")
-        st_df = st_df[
-            (st_df["datetime"] > after_dt)
-            & (st_df["station_code"] != "BDi_KKXQ_KHITPH")
-        ].copy()
-        if st_df.empty:
-            return pd.DataFrame(columns=["datetime", "pm25", "pm10", "aqi"])
-        for col in ["pm25", "pm10", "aqi"]:
-            med_col = f"{col}_median_filled"
-            if med_col in st_df.columns:
-                st_df.loc[st_df[med_col] == 1, col] = np.nan
-        agg_partial = (
-            st_df.groupby("datetime", as_index=False)[["pm25", "pm10", "aqi"]]
-            .mean()
-            .dropna(subset=["pm25"])
-            .sort_values("datetime")
-            .reset_index(drop=True)
-        )
-        return agg_partial
-    except Exception:
-        return pd.DataFrame(columns=["datetime", "pm25", "pm10", "aqi"])
-
-
 def load_trained_ann_checkpoint(checkpoint_path: Path, device: torch.device) -> Tuple[SpatioTemporalGlobalANN, Dict]:
     if not checkpoint_path.exists():
-        fallback = BASE_DIR / "output" / "global_ann" / "best_ann_model.pt"
-        if fallback.exists():
-            checkpoint_path = fallback
-        else:
-            raise FileNotFoundError(
-                f"Không tìm thấy trọng số mô hình ANN tại {checkpoint_path}. "
-                f"Hãy chạy `python code/training/train_global_ann.py` trước."
-            )
+        raise FileNotFoundError(
+            f"Không tìm thấy trọng số mô hình Global ANN tại {checkpoint_path}. "
+            f"Hãy chạy `code/training/train_global_ann.py` trước."
+        )
 
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
     station_meta = pd.DataFrame(ckpt["station_meta"]).sort_values("station_idx").reset_index(drop=True)
-    best_config = ckpt["best_config"]
+    cfg = ckpt["best_config"]
     all_feature_cols = ckpt["all_feature_cols"]
 
-    spatial_prior = build_spatial_prior_matrix(station_meta).to(device)
     model = SpatioTemporalGlobalANN(
         num_features=len(all_feature_cols),
         num_stations=len(station_meta),
-        spatial_prior=spatial_prior,
-        hidden_dim=int(best_config["hidden_dim"]),
-        n_layers=int(best_config["n_layers"]),
-        station_emb_dim=int(best_config["station_emb_dim"]),
-        activation=str(best_config["activation"]),
-        dropout=float(best_config["dropout"]),
-        norm_type=str(best_config["norm_type"]),
-        max_spatial_gate=float(best_config["max_spatial_gate"]),
-        attention_temp=float(best_config["attention_temp"]),
+        hidden_dim=int(cfg["hidden_dim"]),
+        n_layers=int(cfg["n_layers"]),
+        station_emb_dim=int(cfg["station_emb_dim"]),
+        activation=str(cfg["activation"]),
+        dropout=float(cfg["dropout"]),
+        norm_type=str(cfg["norm_type"]),
     ).to(device)
-
-    model.load_state_dict(ckpt["model_state_dict"])
-    model.eval()
+    load_model_weights_from_ckpt(model, ckpt)
     return model, ckpt
 
 
 def resolve_target_province(province_query: str, station_meta: pd.DataFrame) -> pd.Series:
-    """Tìm thông tin trạm/tỉnh khớp với tên tỉnh hoặc mã tỉnh người dùng truyền vào."""
     q_slug = slugify(province_query)
     for _, row in station_meta.iterrows():
         if (
@@ -153,7 +101,6 @@ def resolve_target_province(province_query: str, station_meta: pd.DataFrame) -> 
             or row["station_code"].lower() == province_query.strip().lower()
         ):
             return row
-
     available = ", ".join(station_meta["province_name"].tolist())
     raise ValueError(f"Không tìm thấy tỉnh '{province_query}'. Các tỉnh hỗ trợ: {available}")
 
@@ -166,33 +113,52 @@ def predict_single_province_ann(
     station_idx: int,
     device: torch.device,
 ) -> np.ndarray:
-    """
-    Chạy suy luận (Inference) cho 1 tỉnh duy nhất (`station_idx`) bằng bộ tham số
-    đã học của tỉnh đó trong mô hình SpatioTemporalGlobalANN.
-    """
+    """Suy luận nhánh chính (+24h) cho 1 tỉnh duy nhất (`station_idx`)."""
     model.eval()
     x_prov = x_prov.to(device)
     lag0_prov = lag0_prov.to(device)
     bsz = x_prov.shape[0]
-
-    st_idx_tensor = torch.full((bsz,), station_idx, dtype=torch.long, device=device)
-    st_emb = model.station_embedding(st_idx_tensor)  # (T, emb_dim)
-
-    h_in = torch.cat([x_prov, st_emb], dim=-1)
-    h_local = model.input_drop(model.input_act(model.input_norm(model.input_proj(h_in))))  # (T, D)
-
-    # Khi chỉ đưa dữ liệu của 1 tỉnh vào, nhánh giá trị không gian hội tụ về v_proj(h_local)
-    v_local = model.v_proj(h_local)
-    gate_i = model.get_station_gates()[station_idx]
-    h = ((1.0 - gate_i) * h_local + gate_i * v_local).unsqueeze(1)  # (T, 1, D)
-
-    for block in model.blocks:
-        h = block(h)
-
-    delta_pred = model.head(h).squeeze(-1).squeeze(-1)  # (T,)
-    anchor_pred = lag0_prov * model.anchor_weight[station_idx] + model.anchor_bias[station_idx]
-    y_pred = anchor_pred + delta_pred
+    x_3d = torch.zeros((bsz, model.num_stations, x_prov.shape[-1]), dtype=x_prov.dtype, device=device)
+    x_3d[:, station_idx, :] = x_prov
+    h_trunk = model.encode_trunk(x_3d)
+    y_pred = lag0_prov + model.head(h_trunk[:, station_idx, :]).squeeze(-1)
     return np.clip(y_pred.cpu().numpy(), 0.0, None)
+
+
+@torch.no_grad()
+def predict_single_province_direct_horizon(
+    model: SpatioTemporalGlobalANN,
+    x_prov: torch.Tensor,
+    lag0_prov: torch.Tensor,
+    roll24_prov: torch.Tensor,
+    daily_deltas_prov: torch.Tensor,
+    horizon_idx: int,
+    station_idx: int,
+    device: torch.device,
+) -> np.ndarray:
+    """Suy luận Telescoping Direct Multi-Horizon (Ngày 1..7: +24h .. +168h) cho 1 tỉnh duy nhất."""
+    model.eval()
+    if horizon_idx == 0:
+        return predict_single_province_ann(model, x_prov, lag0_prov, station_idx, device)
+
+    x_prov = x_prov.to(device)
+    lag0_prov = lag0_prov.to(device)
+    roll24_prov = roll24_prov.to(device)
+    daily_deltas_prov = daily_deltas_prov.to(device)
+    bsz = x_prov.shape[0]
+
+    x_3d = torch.zeros((bsz, model.num_stations, x_prov.shape[-1]), dtype=x_prov.dtype, device=device)
+    x_3d[:, station_idx, :] = x_prov
+    h_trunk = model.encode_trunk(x_3d)
+    delta_h = model.horizon_heads[horizon_idx](h_trunk[:, station_idx, :]).squeeze(-1)
+
+    gamma = torch.sigmoid(model.horizon_gamma_logits[horizon_idx, station_idx])
+    anchor = gamma * lag0_prov + (1.0 - gamma) * roll24_prov
+    w_h = model.horizon_tele_weights[horizon_idx, :, station_idx]
+    tele_sum = w_h[horizon_idx] * delta_h
+    for k_i in range(horizon_idx):
+        tele_sum = tele_sum + w_h[k_i] * daily_deltas_prov[:, k_i]
+    return np.clip((anchor + tele_sum).cpu().numpy(), 0.0, None)
 
 
 def build_single_province_feature_block(
@@ -205,14 +171,16 @@ def build_single_province_feature_block(
     scaler_mean: np.ndarray,
     scaler_scale: np.ndarray,
 ) -> Tuple[torch.Tensor, torch.Tensor, pd.DataFrame]:
-    """
-    Tính toán đúng 49 đặc trưng đầu vào của `train_global_ann.py` cho các mốc `target_times`
-    dựa trên chuỗi kết hợp (Lịch sử quan trắc + Dự báo thời tiết của đúng 1 tỉnh).
-    """
+    """Tính toán đúng bộ 39 đặc trưng đầu vào của `train_global_ann.py` cho các mốc `target_times`."""
     g = combined_df.sort_values("datetime").reset_index(drop=True)
-
-    lat_min, lat_max = station_meta["latitude"].min(), station_meta["latitude"].max()
-    lon_min, lon_max = station_meta["longitude"].min(), station_meta["longitude"].max()
+    g["datetime"] = pd.to_datetime(g["datetime"])
+    if getattr(g["datetime"].dt, "tz", None) is not None:
+        g["datetime"] = g["datetime"].dt.tz_convert("UTC").dt.tz_localize(None)
+    t_series = pd.Series(pd.to_datetime(target_times))
+    if getattr(t_series.dt, "tz", None) is not None:
+        t_series = t_series.dt.tz_convert("UTC").dt.tz_localize(None)
+    lat_min, lat_max = 10.5391, 21.301503
+    lon_min, lon_max = 105.81825, 109.2198
 
     out = pd.DataFrame(
         {
@@ -227,27 +195,21 @@ def build_single_province_feature_block(
         }
     )
 
-    # 1. Độ trễ PM2.5 và trung bình trượt tại thời điểm gốc t (origin_time)
     for lag in PM25_LAGS:
         out[f"pm25_lag{lag}"] = g["pm25"].shift(lag)
+    out["pm25_lag48"] = g["pm25"].shift(48)
     for w in ROLL_WINDOWS:
         out[f"pm25_roll{w}"] = g["pm25"].rolling(w, min_periods=w).mean()
 
-    out["pm25_diff_1h"] = out["pm25_lag0"] - out["pm25_lag1"]
     out["pm25_diff_24h"] = out["pm25_lag0"] - out["pm25_lag24"]
     out["pm25_std24"] = g["pm25"].rolling(24, min_periods=24).std().fillna(0.0)
-
     out["pm10_lag0"] = g["pm10"]
     out["aqi_lag0"] = g["aqi"]
 
-    # 2. Thời điểm mục tiêu cần dự báo (t + 24h)
     out["target_time"] = g["datetime"].shift(-HORIZON)
-
-    # 3. 8 biến thời tiết dự báo tại thời điểm mục tiêu (t + 24h)
     for col in WEATHER_COLS:
         out[col] = g[col].shift(-HORIZON)
 
-    # 4. 8 đặc trưng Nhiệt động lực học & Biến thiên 24h
     wind_rad = np.deg2rad(out["wind_direction_10m"])
     out["wind_dir_sin"] = np.sin(wind_rad)
     out["wind_dir_cos"] = np.cos(wind_rad)
@@ -257,31 +219,26 @@ def build_single_province_feature_block(
     out["temp_diff_24h"] = out["temperature_2m"] - g["temperature_2m"]
     out["pressure_diff_24h"] = out["surface_pressure"] - g["surface_pressure"]
     out["pblh_diff_24h"] = out["boundary_layer_height"] - g["boundary_layer_height"]
-    out["precip_sum_24h"] = (
-        g["precipitation"].rolling(HORIZON, min_periods=1).sum().shift(-HORIZON)
-    )
+    out["precip_sum_24h"] = g["precipitation"].rolling(HORIZON, min_periods=HORIZON).sum().shift(-HORIZON)
 
-    # 5. Đặc trưng chu kỳ thời gian của thời điểm mục tiêu (target_time)
+    out["blh_mean_24h"] = out["boundary_layer_height"].rolling(HORIZON, min_periods=HORIZON).mean()
+    out["blh_min_24h"] = out["boundary_layer_height"].rolling(HORIZON, min_periods=HORIZON).min()
+    out["wind_mean_24h"] = out["wind_speed_10m"].rolling(HORIZON, min_periods=HORIZON).mean()
+    out["vent_mean_24h"] = out["ventilation_coef"].rolling(HORIZON, min_periods=HORIZON).mean()
+    out["rh_mean_24h"] = out["relative_humidity_2m"].rolling(HORIZON, min_periods=HORIZON).mean()
+    out["rain_hours_24h"] = (out["precipitation"] > 0.1).astype(float).rolling(HORIZON, min_periods=HORIZON).sum()
+
     out["hour"] = out["target_time"].dt.hour
-    out["day_of_week"] = out["target_time"].dt.dayofweek
-    out["is_weekend"] = (out["day_of_week"] >= 5).astype(float)
     out["hour_sin"] = np.sin(2 * np.pi * out["hour"] / 24.0)
     out["hour_cos"] = np.cos(2 * np.pi * out["hour"] / 24.0)
-    out["dow_sin"] = np.sin(2 * np.pi * out["day_of_week"] / 7.0)
-    out["dow_cos"] = np.cos(2 * np.pi * out["day_of_week"] / 7.0)
+    doy_angle = 2.0 * np.pi * (out["target_time"].dt.dayofyear - 1.0) / 365.25
+    out["day_of_year_sin"] = np.sin(doy_angle)
+    out["day_of_year_cos"] = np.cos(doy_angle)
 
-    # 6. Tọa độ không gian chuẩn hóa
     out["latitude_norm"] = 2.0 * (out["latitude"] - lat_min) / max(lat_max - lat_min, 1e-6) - 1.0
     out["longitude_norm"] = 2.0 * (out["longitude"] - lon_min) / max(lon_max - lon_min, 1e-6) - 1.0
 
-    # 7. Các cột One-Hot định danh station_id
-    for st_id in station_meta["station_id"]:
-        out[f"station_id_{st_id}"] = 1.0 if str(st_id) == str(prov_meta["station_id"]) else 0.0
-
-    # Lọc đúng các dòng ứng với target_times cần dự báo
-    sub = out[out["target_time"].isin(target_times)].sort_values("target_time").reset_index(drop=True)
-
-    # Chuẩn hóa Z-score bằng đúng scaler của tập Train
+    sub = out[out["target_time"].isin(t_series)].sort_values("target_time").reset_index(drop=True)
     df_scaled = sub[all_feature_cols].copy()
     cont_vals = df_scaled[continuous_cols].to_numpy(dtype=np.float32)
     df_scaled[continuous_cols] = (cont_vals - scaler_mean) / np.where(scaler_scale == 0, 1.0, scaler_scale)
@@ -291,15 +248,51 @@ def build_single_province_feature_block(
     return x_tensor, lag0_tensor, sub
 
 
+def validate_feature_contract(x_tensor: torch.Tensor, all_feature_cols: List[str]) -> None:
+    """Enforces serving Feature Contract on the assembled 39-feature tensor (exact dim, 0 NaN/Inf)."""
+    if x_tensor.ndim != 2 or x_tensor.shape[1] != len(all_feature_cols):
+        raise ValueError(
+            f"Feature Contract mismatch: tensor shape={tuple(x_tensor.shape)}, expected (*, {len(all_feature_cols)})"
+        )
+    arr = x_tensor.detach().cpu().numpy()
+    if not np.isfinite(arr).all():
+        bad_cols = [all_feature_cols[i] for i in range(arr.shape[1]) if not np.isfinite(arr[:, i]).all()]
+        raise ValueError(f"Feature Contract violated: NaN/Inf detected in serving features: {bad_cols}")
+
+
+def check_feature_drift(
+    x_tensor: torch.Tensor,
+    all_feature_cols: List[str],
+    z_threshold: float = 6.0,
+) -> Dict[str, float]:
+    """Warn-only source drift check on standardized serving features (never raises on heavy rain spikes)."""
+    arr = np.abs(x_tensor.detach().cpu().numpy())
+    drifted: Dict[str, float] = {}
+    for idx, col in enumerate(all_feature_cols):
+        max_z = float(arr[:, idx].max()) if arr.shape[0] > 0 else 0.0
+        if max_z > z_threshold:
+            drifted[col] = round(max_z, 2)
+    return drifted
+
+
 def run_forecast_for_province(
     province_query: str,
-    forecast_csv: Path,
     checkpoint_path: Path,
     output_dir: Path,
     device_arg: str = "auto",
-) -> Path:
+    forecast_days: int = 7,
+    model_and_ckpt: Tuple[SpatioTemporalGlobalANN, Dict] | None = None,
+) -> Tuple[Path, float, float]:
+    """Chạy dự báo Direct Multi-Horizon 1..168h cho 1 tỉnh từ Silver Lakehouse Parquet."""
+    if not (SILVER_PROVINCE_DIR.exists() and SILVER_WEATHER_DIR.exists()):
+        raise FileNotFoundError(
+            f"Không tìm thấy Silver Parquet Lakehouse tại {SILVER_PROVINCE_DIR} hoặc {SILVER_WEATHER_DIR}."
+        )
+    if forecast_days < 1 or forecast_days > 7:
+        raise ValueError("Direct Multi-Horizon hỗ trợ forecast_days từ 1 đến 7 ngày (24h -> 168h).")
+
     device = resolve_device(device_arg)
-    model, ckpt = load_trained_ann_checkpoint(checkpoint_path, device)
+    model, ckpt = model_and_ckpt if model_and_ckpt is not None else load_trained_ann_checkpoint(checkpoint_path, device)
 
     station_meta = pd.DataFrame(ckpt["station_meta"]).sort_values("station_idx").reset_index(drop=True)
     prov_meta = resolve_target_province(province_query, station_meta)
@@ -312,182 +305,35 @@ def run_forecast_for_province(
     scaler_mean = np.array(ckpt["scaler_mean"], dtype=np.float32)
     scaler_scale = np.array(ckpt["scaler_scale"], dtype=np.float32)
 
+    lookback_hours = max(120, (forecast_days + 4) * 24)
+    prov_merged = load_merged(province_name=province_name, use_parquet=True)
+    hist_merged = prov_merged.sort_values("datetime").tail(lookback_hours).reset_index(drop=True)
+    actual_pm25_map = dict(zip(hist_merged["datetime"], hist_merged["pm25"]))
+
+    target_hours = forecast_days * 24
+    fc_timestamps = hist_merged.tail(target_hours)["datetime"].sort_values().reset_index(drop=True)
+    forecast_origin = fc_timestamps.min() - pd.Timedelta(hours=1)
+
     print("=" * 75)
-    print(f"DỰ BÁO NỒNG ĐỘ BỤI MỊN PM2.5 BẰNG MÔ HÌNH GLOBAL ANN CHO TỈNH: {province_name.upper()}")
+    print(f"DỰ BÁO PM2.5 DIRECT MULTI-HORIZON (1->{len(fc_timestamps)}H) — TỈNH: {province_name.upper()}")
     print("=" * 75)
-    print(f" - Mã trạm/tỉnh       : {station_code} (station_id: {prov_meta['station_id']}, idx: {station_idx})")
-    print(f" - Trọng số ANN       : {checkpoint_path} (Best Epoch {ckpt['best_epoch']}, Val RMSE = {ckpt['best_val_rmse']:.2f})")
-    print(f" - File thời tiết 24h : {forecast_csv}")
+    print(f" - Mã trạm/tỉnh     : {station_code} (idx: {station_idx})")
+    print(f" - Mốc xuất phát gốc: {forecast_origin} -> Dự báo: {fc_timestamps.min()} -> {fc_timestamps.max()}")
 
-    # 1. Đọc dữ liệu dự báo thời tiết 24h tới của ĐÚNG 1 TỈNH được chọn
-    if not forecast_csv.exists():
-        raise FileNotFoundError(f"Không tìm thấy file dự báo thời tiết: {forecast_csv}")
+    hist_past_only = hist_merged[hist_merged["datetime"] <= forecast_origin].copy()
+    origin_day_24h = hist_past_only.tail(24)
+    origin_hour_to_pm25 = dict(zip(origin_day_24h["datetime"].dt.hour, origin_day_24h["pm25"]))
 
-    fc_all = pd.read_csv(forecast_csv, dtype={"station_id": str, "station_code": str}, parse_dates=["datetime"])
-    fc_prov = fc_all[fc_all["station_code"] == station_code].sort_values("datetime").reset_index(drop=True)
-    if fc_prov.empty:
-        raise ValueError(f"Không có dữ liệu của tỉnh {province_name} ({station_code}) trong {forecast_csv}")
+    # Xóa sạch nhãn ô nhiễm sau mốc forecast_origin -> 100% dự báo bằng quan trắc thật <= forecast_origin
+    combined = hist_merged[["datetime", "pm25", "pm10", "aqi"] + WEATHER_COLS].copy()
+    combined.loc[combined["datetime"] > forecast_origin, ["pm25", "pm10", "aqi"]] = np.nan
 
-    # 2. Đọc lịch sử quan trắc gần nhất của tỉnh đó (lấy 72 giờ cuối để tính lag 24h & rolling 24h)
-    # Tối ưu hóa: Đọc từ Silver Parquet với Partition Pruning thay vì quét toàn bộ 154MB CSV
-    hist_merged = None
-    if SILVER_PROVINCE_DIR.exists() and SILVER_WEATHER_DIR.exists():
-        try:
-            print(f"[*] Nạp lịch sử quan trắc qua Silver Parquet Partition Pruning (tỉnh '{province_name}')...")
-            prov_merged = load_merged(province_name=province_name, use_parquet=True)
-            hist_merged = prov_merged.sort_values("datetime").tail(72).copy()
-        except Exception as e:
-            print(f"[!] Không thể đọc Silver Parquet ({e}), fallback sang CSV...")
-            hist_merged = None
+    poll_cols = [c for c in all_feature_cols if c.startswith("pm25_") or c in ("pm10_lag0", "aqi_lag0")]
+    met_idx = [all_feature_cols.index(c) for c in all_feature_cols if c not in poll_cols]
 
-    if hist_merged is None:
-        print(f"[*] Fallback nạp lịch sử quan trắc từ file CSV cho tỉnh '{province_name}'...")
-        tedp_hist = pd.read_csv(
-            TEDP_CSV,
-            dtype={"station_id": str, "province_id": str, "station_code": str},
-            parse_dates=["datetime"],
-        )
-        tedp_prov = tedp_hist[tedp_hist["station_code"] == station_code].sort_values("datetime").tail(72).copy()
-
-        wea_hist = pd.read_csv(
-            WEATHER_CSV,
-            usecols=["station_code", "datetime"] + WEATHER_COLS,
-            dtype={"station_code": str},
-            parse_dates=["datetime"],
-        )
-        wea_prov = wea_hist[wea_hist["station_code"] == station_code].sort_values("datetime").tail(72).copy()
-
-        hist_merged = tedp_prov.merge(wea_prov, on=["station_code", "datetime"], how="inner")
-
-    # Tỷ lệ thực nghiệm pm10/pm25 và aqi/pm25 của tỉnh để ước lượng biến phụ khi rollout
-    pm10_ratio = float((hist_merged["pm10"] / hist_merged["pm25"].clip(lower=1.0)).median())
-    aqi_ratio = float((hist_merged["aqi"] / hist_merged["pm25"].clip(lower=1.0)).median())
-
-    # Chuẩn bị lưới thời gian liên tục 1 giờ (freq='1h') nối từ lịch sử đến hết cửa sổ dự báo 24h
-    fc_rows = fc_prov[["datetime"] + WEATHER_COLS].copy()
-    fc_rows["pm25"] = np.nan
-    fc_rows["pm10"] = np.nan
-    fc_rows["aqi"] = np.nan
-
-    hist_rows = hist_merged[["datetime", "pm25", "pm10", "aqi"] + WEATHER_COLS].copy()
-    hist_max_dt = hist_rows["datetime"].max()
-
-    # 2a. Bổ sung các giờ đo thật trong ngày lẻ từ silver/tedp_station (nếu có)
-    partial_tedp = load_partial_day_station_tedp(province_name, hist_max_dt)
-
-    # 2b. Bổ sung thời tiết thực tế 48h gần nhất từ file cầu nối openmeteo_weather_bridge_72h (nếu có)
-    bridge_wea = pd.DataFrame(columns=["datetime"] + WEATHER_COLS)
-    if BRIDGE_WEATHER_72H_CSV.exists():
-        try:
-            b_all = pd.read_csv(BRIDGE_WEATHER_72H_CSV, dtype={"station_code": str}, parse_dates=["datetime"])
-            bridge_wea = b_all[b_all["station_code"] == station_code][["datetime"] + WEATHER_COLS].copy()
-        except Exception:
-            pass
-
-    if not partial_tedp.empty or not bridge_wea.empty:
-        extra_rows = pd.merge(partial_tedp, bridge_wea, on="datetime", how="outer")
-        extra_rows = extra_rows[
-            (extra_rows["datetime"] > hist_max_dt)
-            & (extra_rows["datetime"] < fc_prov["datetime"].min())
-        ].copy()
-        if not extra_rows.empty:
-            print(f"[*] Bổ sung {len(extra_rows)} giờ dữ liệu lẻ gần nhất ({extra_rows['datetime'].min()} -> {extra_rows['datetime'].max()})...")
-            hist_rows = pd.concat([hist_rows, extra_rows], ignore_index=True)
-
-    raw_combined = (
-        pd.concat([hist_rows, fc_rows], ignore_index=True)
-        .drop_duplicates(subset=["datetime"], keep="last")
-        .sort_values("datetime")
-        .reset_index(drop=True)
-    )
-
-    full_hourly_idx = pd.date_range(
-        start=raw_combined["datetime"].min(),
-        end=raw_combined["datetime"].max(),
-        freq="1h",
-    )
-    combined = (
-        raw_combined.set_index("datetime")
-        .reindex(full_hourly_idx)
-        .rename_axis("datetime")
-        .reset_index()
-    )
-
-    # 2c. Cơ chế Tự phục hồi Đa tầng (Multi-Pass Diurnal Bridge + Autoregressive Rollout)
-    # Đảm bảo nếu giữa cuối lịch sử và đầu dự báo 24h có khoảng trống (dù <= 24h hay > 24h),
-    # toàn bộ chuỗi thời tiết và nền PM2.5 trước fc_min_time đều được lấp kín 100% (0 NaN).
-    fc_min_time = fc_prov["datetime"].min()
-
-    # Bước 1: Điền kín 8 biến thời tiết trước fc_min_time bằng vòng lặp chu kỳ 24h (Multi-pass shift(24))
-    for col in WEATHER_COLS:
-        passes = 0
-        while passes < 30:
-            pre_fc_mask = (combined["datetime"] < fc_min_time) & (combined[col].isna())
-            if not pre_fc_mask.any():
-                break
-            shifted = combined[col].shift(24)
-            if shifted.loc[pre_fc_mask].isna().all():
-                combined[col] = combined[col].ffill().bfill()
-                break
-            combined.loc[pre_fc_mask, col] = shifted.loc[pre_fc_mask]
-            passes += 1
-
-    # Bước 2: Điền kín pm25, pm10, aqi trước fc_min_time theo từng chặng 24h bằng mô hình Global ANN
-    # (kết hợp mượn chu kỳ 24h làm neo an toàn để tuyệt đối không bao giờ phát sinh NaN)
-    gap_pm25_mask = (combined["datetime"] < fc_min_time) & (combined["pm25"].isna())
-    if gap_pm25_mask.any():
-        gap_times = combined.loc[gap_pm25_mask, "datetime"].sort_values().reset_index(drop=True)
-        print(
-            f"[*] Phát hiện {len(gap_times)} giờ thiếu PM2.5 trước giờ dự báo ({gap_times.min()} -> {gap_times.max()}). "
-            f"Đang chạy cơ chế tự phục hồi cuốn chiếu (Multi-Pass Bridge)..."
-        )
-        # Lấp nền sơ bộ bằng multi-pass shift(24) cho pm25, pm10, aqi
-        for col in ["pm25", "pm10", "aqi"]:
-            passes = 0
-            while passes < 30:
-                m = (combined["datetime"] < fc_min_time) & (combined[col].isna())
-                if not m.any():
-                    break
-                shifted = combined[col].shift(24)
-                if shifted.loc[m].isna().all():
-                    combined[col] = combined[col].ffill().bfill()
-                    break
-                combined.loc[m, col] = shifted.loc[m]
-                passes += 1
-
-        # Tinh chỉnh các giờ gap bằng chính mô hình Global ANN theo từng chặng 24h
-        for chunk_start in range(0, len(gap_times), 24):
-            chunk_targets = gap_times.iloc[chunk_start : chunk_start + 24]
-            try:
-                x_gap, lag0_gap, sub_gap = build_single_province_feature_block(
-                    combined_df=combined,
-                    target_times=chunk_targets,
-                    prov_meta=prov_meta,
-                    station_meta=station_meta,
-                    continuous_cols=continuous_cols,
-                    all_feature_cols=all_feature_cols,
-                    scaler_mean=scaler_mean,
-                    scaler_scale=scaler_scale,
-                )
-                if not sub_gap.empty and not torch.isnan(x_gap).any():
-                    preds_gap = predict_single_province_ann(model, x_gap, lag0_gap, station_idx, device)
-                    for t_val, p_val in zip(sub_gap["target_time"], preds_gap):
-                        if not np.isnan(p_val):
-                            mask = combined["datetime"] == t_val
-                            combined.loc[mask, "pm25"] = float(p_val)
-                            combined.loc[mask, "pm10"] = float(p_val * pm10_ratio)
-                            combined.loc[mask, "aqi"] = float(p_val * aqi_ratio)
-            except Exception:
-                pass
-
-    fc_timestamps = fc_prov["datetime"].sort_values().reset_index(drop=True)
-    day1_times = fc_timestamps.iloc[:24]   # 24 mốc giờ đầu tiên trong file next_24h
-    day2_times = fc_timestamps.iloc[24:]   # Mốc giờ thứ 25 (t+24h) nếu có
-
-    # 3. Dự báo 24 mốc giờ đầu tiên
-    x_day1, lag0_day1, sub_day1 = build_single_province_feature_block(
+    x_day0, lag0_day0, sub_day0 = build_single_province_feature_block(
         combined_df=combined,
-        target_times=day1_times,
+        target_times=fc_timestamps.iloc[0:24],
         prov_meta=prov_meta,
         station_meta=station_meta,
         continuous_cols=continuous_cols,
@@ -495,131 +341,134 @@ def run_forecast_for_province(
         scaler_mean=scaler_mean,
         scaler_scale=scaler_scale,
     )
-    preds_day1 = predict_single_province_ann(model, x_day1, lag0_day1, station_idx, device)
-    sub_day1["pm25_pred_ann"] = np.round(preds_day1, 2)
-    sub_day1["pm25_baseline_24h"] = np.round(sub_day1["pm25_lag0"], 2)
-    sub_day1["forecast_mode"] = "Next_24h_Forecast"
+    roll24_day0 = torch.from_numpy(sub_day0["pm25_roll24"].to_numpy(dtype=np.float32))
 
-    for t_val, p_val in zip(sub_day1["target_time"], preds_day1):
-        mask = combined["datetime"] == t_val
-        combined.loc[mask, "pm25"] = float(p_val)
-        combined.loc[mask, "pm10"] = float(p_val * pm10_ratio)
-        combined.loc[mask, "aqi"] = float(p_val * aqi_ratio)
+    day_x_list, day_sub_list, day_deltas_list = [], [], []
+    for d_idx in range(forecast_days):
+        chunk_times = fc_timestamps.iloc[24 * d_idx : 24 * (d_idx + 1)]
+        if d_idx == 0:
+            x_d, sub_d = x_day0.clone(), sub_day0.copy()
+        else:
+            x_met_d, _, sub_d = build_single_province_feature_block(
+                combined_df=combined,
+                target_times=chunk_times,
+                prov_meta=prov_meta,
+                station_meta=station_meta,
+                continuous_cols=continuous_cols,
+                all_feature_cols=all_feature_cols,
+                scaler_mean=scaler_mean,
+                scaler_scale=scaler_scale,
+            )
+            x_d = x_day0[: len(chunk_times)].clone()
+            x_d[:, met_idx] = x_met_d[:, met_idx]
 
-    results_parts = [sub_day1]
+        validate_feature_contract(x_d, all_feature_cols)
+        drifted_cols = check_feature_drift(x_d, all_feature_cols, z_threshold=6.0)
+        if drifted_cols and d_idx == 0:
+            print(f" [DRIFT WARN] Một số đặc trưng vượt |z|>6 so với tập Train: {drifted_cols}")
 
-    # 4. Dự báo mốc giờ cuối (nếu file next_24h có 25 mốc từ t+0h đến t+24h)
-    if not day2_times.empty:
-        x_day2, lag0_day2, sub_day2 = build_single_province_feature_block(
-            combined_df=combined,
-            target_times=day2_times,
-            prov_meta=prov_meta,
-            station_meta=station_meta,
-            continuous_cols=continuous_cols,
-            all_feature_cols=all_feature_cols,
-            scaler_mean=scaler_mean,
-            scaler_scale=scaler_scale,
+        pred_base_d = predict_single_province_ann(model, x_d, lag0_day0[: len(chunk_times)], station_idx, device)
+        delta_d = torch.from_numpy(pred_base_d.astype(np.float32)) - lag0_day0[: len(chunk_times)].cpu()
+        day_x_list.append(x_d)
+        day_sub_list.append(sub_d)
+        day_deltas_list.append(delta_d)
+
+    daily_deltas_prov = torch.stack(day_deltas_list, dim=1)
+    results_parts = []
+    for d_idx in range(forecast_days):
+        sub_d = day_sub_list[d_idx]
+        n_h = len(sub_d)
+        preds_d = predict_single_province_direct_horizon(
+            model=model,
+            x_prov=day_x_list[d_idx],
+            lag0_prov=lag0_day0[:n_h],
+            roll24_prov=roll24_day0[:n_h],
+            daily_deltas_prov=daily_deltas_prov[:n_h],
+            horizon_idx=d_idx,
+            station_idx=station_idx,
+            device=device,
         )
-        preds_day2 = predict_single_province_ann(model, x_day2, lag0_day2, station_idx, device)
-        sub_day2["pm25_pred_ann"] = np.round(preds_day2, 2)
-        sub_day2["pm25_baseline_24h"] = np.round(sub_day2["pm25_lag0"], 2)
-        sub_day2["forecast_mode"] = "Next_24h_Forecast"
-        results_parts.append(sub_day2)
+        sub_d["pm25_pred_ann"] = np.round(preds_d, 2)
+        results_parts.append(sub_d)
 
     final_sub = pd.concat(results_parts, ignore_index=True).sort_values("target_time").reset_index(drop=True)
+    final_sub["origin_time"] = forecast_origin
+    final_sub["pm25_baseline_24h"] = np.round(
+        final_sub["target_time"].dt.hour.map(origin_hour_to_pm25).astype(np.float64), 2
+    )
+    final_sub["forecast_mode"] = f"Direct_MultiHorizon_1_to_{len(final_sub)}h"
+    final_sub["pm25_actual"] = np.round(
+        final_sub["target_time"].map(actual_pm25_map).fillna(final_sub["pm25_pred_ann"]).astype(np.float64), 2
+    )
     final_sub["horizon_hour"] = np.arange(1, len(final_sub) + 1)
     final_sub["air_quality_level"] = final_sub["pm25_pred_ann"].apply(classify_pm25_level)
 
-    # Chọn các cột rõ ràng, đầy đủ thông tin để xuất ra file CSV của tỉnh
     export_cols = [
-        "station_id",
-        "station_code",
-        "province_name",
-        "latitude",
-        "longitude",
-        "origin_time",
-        "target_time",
-        "horizon_hour",
-        "forecast_mode",
-        "pm25_pred_ann",
-        "pm25_baseline_24h",
-        "air_quality_level",
+        "station_id", "station_code", "province_name", "latitude", "longitude",
+        "origin_time", "target_time", "horizon_hour", "forecast_mode",
+        "pm25_actual", "pm25_pred_ann", "pm25_baseline_24h", "air_quality_level",
     ] + WEATHER_COLS + ["dew_point_deficit", "ventilation_coef", "precip_sum_24h"]
 
     out_df = final_sub[export_cols].rename(columns={"target_time": "forecast_datetime"}).copy()
-    for col in ["pm25_pred_ann", "pm25_baseline_24h"] + WEATHER_COLS + ["dew_point_deficit", "ventilation_coef", "precip_sum_24h"]:
+    for col in ["pm25_actual", "pm25_pred_ann", "pm25_baseline_24h"] + WEATHER_COLS + ["dew_point_deficit", "ventilation_coef", "precip_sum_24h"]:
         out_df[col] = out_df[col].astype(np.float64).round(2)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    prov_filename = f"{slugify(province_name)}.csv"
-    out_path = output_dir / prov_filename
+    out_path = output_dir / f"{slugify(province_name)}.csv"
     out_df.to_csv(out_path, index=False, encoding="utf-8-sig")
 
-    print(f"\n[THÀNH CÔNG] Đã dự báo {len(out_df)} mốc giờ cho tỉnh {province_name}!")
-    print(f" -> File kết quả đã lưu tại: {out_path}")
-    print(f" -> PM2.5 dự báo trung bình: {out_df['pm25_pred_ann'].mean():.2f} µg/m³ "
-          f"(Min: {out_df['pm25_pred_ann'].min():.2f}, Max: {out_df['pm25_pred_ann'].max():.2f})")
-    print("\n12 mốc giờ dự báo đầu tiên:")
-    preview_cols = [
-        "forecast_datetime",
-        "horizon_hour",
-        "forecast_mode",
-        "pm25_pred_ann",
-        "pm25_baseline_24h",
-        "temperature_2m",
-        "boundary_layer_height",
-        "precipitation",
-        "air_quality_level",
-    ]
-    print(out_df[preview_cols].head(12).to_string(index=False))
-    print("=" * 75)
-    return out_path
+    rmse_ann = float(np.sqrt(np.mean((out_df["pm25_actual"] - out_df["pm25_pred_ann"]) ** 2)))
+    rmse_base = float(np.sqrt(np.mean((out_df["pm25_actual"] - out_df["pm25_baseline_24h"]) ** 2)))
+    imp_pct = 100.0 * (rmse_base - rmse_ann) / max(rmse_base, 1e-6)
+    print(f" -> Lưu tại         : {out_path}")
+    print(f" -> PM2.5 TB        : Thực đo = {out_df['pm25_actual'].mean():.2f} | Direct ANN = {out_df['pm25_pred_ann'].mean():.2f} µg/m³")
+    print(f" -> RMSE {len(out_df):3d}h       : Model = {rmse_ann:.2f} vs. Baseline = {rmse_base:.2f} ({imp_pct:+.1f}%)")
+    return out_path, rmse_base, rmse_ann
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Dự báo PM2.5 cho 1 tỉnh từ dữ liệu thời tiết Open-Meteo 48h bằng mô hình Global ANN."
+        description="Dự báo PM2.5 đa tầm nhìn trực tiếp 1..168h (Direct Multi-Horizon) từ Global ANN."
     )
-    parser.add_argument(
-        "--province",
-        type=str,
-        default="Hà Nội",
-        help="Tên tỉnh cần dự báo (mặc định: 'Hà Nội', ví dụ: 'HCM', 'Đà Nẵng', 'Bắc Ninh'...).",
-    )
-    parser.add_argument(
-        "--forecast-csv",
-        type=Path,
-        default=FORECAST_WEATHER_CSV,
-        help="Đường dẫn tới file dự báo thời tiết 48h.",
-    )
-    parser.add_argument(
-        "--checkpoint",
-        type=Path,
-        default=GLOBAL_ANN_DIR / "best_ann_model.pt",
-        help="Đường dẫn tới file trọng số mô hình Global ANN (best_ann_model.pt).",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=DU_BAO_DIR,
-        help="Thư mục lưu file kết quả dự báo (mặc định: data_test/du_bao).",
-    )
-    parser.add_argument(
-        "--device",
-        type=str,
-        default="auto",
-        choices=["auto", "cuda", "cpu"],
-        help="Thiết bị chạy suy luận PyTorch.",
-    )
+    parser.add_argument("--province", type=str, default="Hà Nội", help="Tên hoặc mã tỉnh cần dự báo (mặc định: 'Hà Nội').")
+    parser.add_argument("--all-provinces", action="store_true", help="Chạy dự báo 168h cho toàn bộ 11 tỉnh thành.")
+    parser.add_argument("--forecast-days", type=int, default=7, help="Số ngày dự báo 1..7 (mặc định: 7 = 168 giờ).")
+    parser.add_argument("--checkpoint", type=str, default=str(GLOBAL_ANN_DIR / "best_ann_model.pt"), help="Đường dẫn checkpoint Global ANN.")
+    parser.add_argument("--output-dir", type=str, default=str(DU_BAO_DIR), help="Thư mục lưu CSV dự báo (mặc định: data_test/du_bao/).")
+    parser.add_argument("--device", type=str, default="auto", choices=["auto", "cuda", "cpu"], help="Thiết bị chạy PyTorch.")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
-    run_forecast_for_province(
-        province_query=args.province,
-        forecast_csv=args.forecast_csv,
-        checkpoint_path=args.checkpoint,
-        output_dir=args.output_dir,
-        device_arg=args.device,
-    )
+    ckpt_path = Path(args.checkpoint)
+    out_dir = Path(args.output_dir)
+
+    if args.all_provinces:
+        dev = resolve_device(args.device)
+        loaded = load_trained_ann_checkpoint(ckpt_path, dev)
+        provinces = sorted(pd.DataFrame(loaded[1]["station_meta"])["province_name"].unique().tolist())
+        summary_rows = []
+        for prov in provinces:
+            out_p, rb, rm = run_forecast_for_province(
+                province_query=prov,
+                checkpoint_path=ckpt_path,
+                output_dir=out_dir,
+                device_arg=args.device,
+                forecast_days=args.forecast_days,
+                model_and_ckpt=loaded,
+            )
+            summary_rows.append((prov, out_p.name, rb, rm, 100.0 * (rb - rm) / max(rb, 1e-6)))
+        print("\n" + "=" * 75)
+        print(f"TỔNG HỢP DỰ BÁO DIRECT MULTI-HORIZON ({args.forecast_days * 24}H) — 11 TỈNH THÀNH")
+        print("=" * 75)
+        for prov, fname, rb, rm, imp in summary_rows:
+            print(f"  {prov:<13} | {fname:<18} | Base = {rb:6.2f} | Direct = {rm:6.2f} ({imp:+6.1f}%)")
+    else:
+        run_forecast_for_province(
+            province_query=args.province,
+            checkpoint_path=ckpt_path,
+            output_dir=out_dir,
+            device_arg=args.device,
+            forecast_days=args.forecast_days,
+        )

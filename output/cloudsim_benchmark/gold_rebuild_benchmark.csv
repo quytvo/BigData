@@ -1,0 +1,4 @@
+mode,scope,rows_written,written_mb,wall_sec,speedup_vs_full
+full_rebuild_11_provinces,11 provinces (full 2.5y),240240,54.22,14.663,1.0
+incremental_1prov_24h_delta,Hà Nội (24h change -> 96h recomputed),21840,5.03,4.205,3.49
+incremental_1prov_7d_delta,Hà Nội (7d change -> 10d recomputed),21840,5.03,3.636,4.03

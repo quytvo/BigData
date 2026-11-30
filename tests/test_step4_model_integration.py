@@ -3,7 +3,7 @@
 Verifies:
 - code/training/common.py:
   - load_merged(province_name="Hà Nội", use_parquet=True) leverages Parquet Partition Pruning.
-  - Returns only records for the requested province (25,512 rows).
+  - Returns only records for the requested province (21,888 rows).
   - Seamless fallback mechanism: when Parquet directory is absent or use_parquet=False,
     transparently falls back to CSV without raising error.
 - code/training/du_bao.py:
@@ -83,7 +83,7 @@ class TestStep4ModelIntegration:
     def test_common_load_merged_partition_pruning(self):
         """Verifies load_merged(province_name='Hà Nội', use_parquet=True) returns ONLY Hà Nội records
 
-        (exactly 25,512 rows) and reads exclusively from the Hà Nội Parquet partition.
+        (exactly 21,888 rows) and reads exclusively from the Hà Nội Parquet partition.
         """
         import sys
         if str(CODE_DIR / "training") not in sys.path:

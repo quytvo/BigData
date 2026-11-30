@@ -70,6 +70,12 @@ THRESHOLDS = {
     "aqi": (0.0, 500.0),
 }
 
+PHYSICAL_SENSOR_BOUNDS = {
+    "pm25": (0.0, 1000.0),
+    "pm10": (0.0, 2000.0),
+    "aqi": (0.0, 500.0),
+}
+
 POLLUTANT_COLS: List[str] = ["pm25", "pm10", "aqi"]
 
 BRONZE_TEDP_SCHEMA = StructType([
@@ -111,15 +117,64 @@ def clean_and_filter_qcvn(df: DataFrame) -> DataFrame:
         .dropDuplicates(["station_id", "datetime"])
     )
 
-    logger.info("Applying QCVN physical outlier thresholds (setting bad measurements to NULL)...")
+    logger.info("Flagging physical/QCVN outliers (0=valid, 1=exceeds_qcvn, 2=sensor_impossible) and applying QCVN bounds...")
     for col, (lo, hi) in THRESHOLDS.items():
         if col in df_clean.columns:
-            df_clean = df_clean.withColumn(
-                col,
-                F.when((F.col(col) >= lo) & (F.col(col) <= hi), F.col(col)).otherwise(F.lit(None))
+            p_lo, p_hi = PHYSICAL_SENSOR_BOUNDS[col]
+            raw_c = F.col(col)
+            outlier_flag = (
+                F.when(raw_c.isNull() | F.isnan(raw_c), F.lit(0))
+                .when((raw_c < p_lo) | (raw_c > p_hi), F.lit(2))
+                .when((raw_c < lo) | (raw_c > hi), F.lit(1))
+                .otherwise(F.lit(0))
+            ).cast(IntegerType())
+            df_clean = (
+                df_clean
+                .withColumn(f"{col}_is_outlier", outlier_flag)
+                .withColumn(
+                    col,
+                    F.when((raw_c >= lo) & (raw_c <= hi), raw_c).otherwise(F.lit(None))
+                )
             )
 
     return df_clean
+
+
+def ipm25_to_ugm3_expr(col_name: str = "pm25"):
+    """Pure Catalyst piecewise-linear inverse VN_AQI conversion (QĐ 1459/QĐ-TCMT).
+
+    Converts sub-index I_PM2.5 (PM205) -> concentration C_PM2.5 (µg/m³):
+      - [0, 50]    -> [0, 25]    : I / 50 * 25
+      - (50, 100]  -> (25, 50]   : (I - 50) / 50 * 25 + 25
+      - (100, 150] -> (50, 80]   : (I - 100) / 50 * 30 + 50
+      - (150, 200] -> (80, 150]  : (I - 150) / 50 * 70 + 80
+      - (200, 300] -> (150, 250] : (I - 200) / 100 * 100 + 150
+      - (300, 400] -> (250, 350] : (I - 300) / 100 * 100 + 250
+      - > 400      -> > 350      : (I - 400) / 100 * 150 + 350 (includes linear extrap > 500)
+    Preserves NULL/NaN as NULL so downstream interpolation runs on converted µg/m³.
+    """
+    c = F.col(col_name).cast(DoubleType())
+    return (
+        F.when(c.isNull() | F.isnan(c), F.lit(None))
+        .when(c <= 0.0, F.lit(0.0))
+        .when(c <= 50.0, (c / F.lit(50.0)) * F.lit(25.0))
+        .when(c <= 100.0, ((c - F.lit(50.0)) / F.lit(50.0)) * F.lit(25.0) + F.lit(25.0))
+        .when(c <= 150.0, ((c - F.lit(100.0)) / F.lit(50.0)) * F.lit(30.0) + F.lit(50.0))
+        .when(c <= 200.0, ((c - F.lit(150.0)) / F.lit(50.0)) * F.lit(70.0) + F.lit(80.0))
+        .when(c <= 300.0, (c - F.lit(200.0)) + F.lit(150.0))
+        .when(c <= 400.0, (c - F.lit(300.0)) + F.lit(250.0))
+        .otherwise(((c - F.lit(400.0)) / F.lit(100.0)) * F.lit(150.0) + F.lit(350.0))
+    ).cast(DoubleType())
+
+
+def convert_ipm25_to_ugm3(df: DataFrame, col_name: str = "pm25") -> DataFrame:
+    """Converts column `pm25` from VN_AQI sub-index I_PM2.5 to concentration µg/m³ (QĐ 1459/QĐ-TCMT).
+
+    Must be invoked AFTER outlier filtering (`clean_and_filter_qcvn`) and BEFORE
+    station/province interpolation (`interpolate_and_impute_pollutants`).
+    """
+    logger.info("Converting %s from VN_AQI sub-index I_PM2.5 -> concentration µg/m³ (QĐ 1459/QĐ-TCMT)...", col_name)
+    return df.withColumn(col_name, ipm25_to_ugm3_expr(col_name))
 
 
 def normalize_province_station_names(df: DataFrame) -> DataFrame:
@@ -148,17 +203,48 @@ def normalize_province_station_names(df: DataFrame) -> DataFrame:
     return df_norm
 
 
-def interpolate_and_impute_pollutants(df: DataFrame) -> DataFrame:
-    """Performs Catalyst Window linear interpolation (limit=3) and median fill per station.
+def interpolate_and_impute_pollutants(
+    df: DataFrame,
+    imputation_mode: str = "bidirectional",
+    max_ffill_hours: int = 3,
+) -> DataFrame:
+    """Performs Catalyst Window imputation per station (`bidirectional` default or `causal` forward-only).
 
-    Pure Catalyst Window implementation:
-    - Preceding bounds use chronological window rowsBetween(unboundedPreceding, -1).
-    - Following bounds use reverse chronological window (orderBy desc) rowsBetween(unboundedPreceding, -1)
-      achieving O(N) linear streaming evaluation instead of O(N^2) forward buffering.
-    - Missing runs of length <= 3 are linearly interpolated between boundary anchors.
-    - Trailing missing runs <= 3 are forward-filled with the last known measurement.
-    - Runs > 3h receive col_median_filled = 1 and are imputed with the station median.
+    - `bidirectional` (default): linear interpolation (limit=3) + station median fill for runs >3h.
+    - `causal` (zero lookahead): strictly past-only bounded forward-fill (`<= max_ffill_hours`),
+      no reverse window `w_desc` and no global future median leakage.
     """
+    mode = (imputation_mode or "bidirectional").strip().lower()
+    if mode not in ("bidirectional", "causal"):
+        raise ValueError(f"Unsupported imputation_mode={mode!r}; expected 'bidirectional' or 'causal'.")
+
+    w_pre = Window.partitionBy("station_id").orderBy(F.col("datetime").asc()).rowsBetween(Window.unboundedPreceding, -1)
+
+    if mode == "causal":
+        logger.info("Executing CAUSAL (forward-only, max_ffill=%dh) station imputation (zero lookahead)...", max_ffill_hours)
+        t_cur = F.unix_timestamp(F.col("datetime"))
+        max_sec = int(max_ffill_hours) * 3600
+        df_proc = df
+        for col in POLLUTANT_COLS:
+            is_valid = F.col(col).isNotNull() & (~F.isnan(F.col(col)))
+            val_clean = F.when(is_valid, F.col(col))
+            t_valid = F.when(is_valid, t_cur)
+            prev_val = F.last(val_clean, ignorenulls=True).over(w_pre)
+            prev_t = F.last(t_valid, ignorenulls=True).over(w_pre)
+            causal_val = (
+                F.when(is_valid, F.col(col))
+                .when(prev_val.isNotNull() & ((t_cur - prev_t) <= F.lit(max_sec)), prev_val)
+                .otherwise(F.lit(None))
+            )
+            imputed_flag = F.when((~is_valid) & causal_val.isNotNull(), F.lit(1)).otherwise(F.lit(0))
+            df_proc = (
+                df_proc
+                .withColumn(f"{col}_imputed", imputed_flag.cast(IntegerType()))
+                .withColumn(f"{col}_median_filled", F.lit(0).cast(IntegerType()))
+                .withColumn(col, causal_val.cast(DoubleType()))
+            )
+        return df_proc
+
     logger.info("Executing pure Catalyst Window linear interpolation (limit=3) and median imputation...")
 
     # Calculate station medians via aggregation and broadcast join for optimal throughput
@@ -171,7 +257,6 @@ def interpolate_and_impute_pollutants(df: DataFrame) -> DataFrame:
     df_proc = df.join(F.broadcast(station_medians_df), on="station_id", how="left")
 
     w_station = Window.partitionBy("station_id").orderBy(F.col("datetime").asc())
-    w_pre = Window.partitionBy("station_id").orderBy(F.col("datetime").asc()).rowsBetween(Window.unboundedPreceding, -1)
     w_desc = Window.partitionBy("station_id").orderBy(F.col("datetime").desc()).rowsBetween(Window.unboundedPreceding, -1)
 
     df_proc = df_proc.withColumn("row_idx", F.row_number().over(w_station))
@@ -235,9 +320,10 @@ def derive_temporal_features_and_aqi(df: DataFrame) -> DataFrame:
         .otherwise(F.lit("evening (18-24h)"))
     )
 
-    # AQI category (TCVN / US EPA)
+    # AQI category (TCVN / US EPA); guard NULL AQI in causal mode so it does not fall through to Nguy hiem
     aqi_cat_expr = (
-        F.when(F.col("aqi") <= 50.0, F.lit("Tot"))
+        F.when(F.col("aqi").isNull() | F.isnan(F.col("aqi")), F.lit(None))
+        .when(F.col("aqi") <= 50.0, F.lit("Tot"))
         .when(F.col("aqi") <= 100.0, F.lit("Trung binh"))
         .when(F.col("aqi") <= 150.0, F.lit("Kem"))
         .when(F.col("aqi") <= 200.0, F.lit("Xau"))
@@ -263,6 +349,7 @@ def derive_temporal_features_and_aqi(df: DataFrame) -> DataFrame:
         "province_id", "province_name", "station_id", "station_code", "station_name",
         "latitude", "longitude", "datetime",
         "pm25", "aqi", "pm10",
+        "pm25_is_outlier", "pm10_is_outlier", "aqi_is_outlier",
         "pm25_imputed", "pm25_median_filled",
         "pm10_imputed", "pm10_median_filled",
         "aqi_imputed", "aqi_median_filled",
@@ -315,15 +402,22 @@ def process_station_silver(
     input_file: Optional[Path] = None,
     output_dir: Optional[Path] = None,
     bronze_path: Optional[Path] = None,
+    imputation_mode: Optional[str] = None,
+    max_ffill_hours: int = 3,
 ) -> DataFrame:
     """Executes the end-to-end station-level Bronze to Silver pipeline."""
+    import os
     src_file = input_file or bronze_path
     if src_file is None or output_dir is None:
         raise ValueError("input_file (or bronze_path) and output_dir must be provided")
+    resolved_mode = (imputation_mode or os.getenv("SILVER_IMPUTATION_MODE", "bidirectional")).strip().lower()
     df_raw = load_bronze_data(spark, src_file)
     df_cleaned = clean_and_filter_qcvn(df_raw)
-    df_norm = normalize_province_station_names(df_cleaned)
-    df_interp = interpolate_and_impute_pollutants(df_norm)
+    df_converted = convert_ipm25_to_ugm3(df_cleaned)
+    df_norm = normalize_province_station_names(df_converted)
+    df_interp = interpolate_and_impute_pollutants(
+        df_norm, imputation_mode=resolved_mode, max_ffill_hours=max_ffill_hours
+    )
     df_final = derive_temporal_features_and_aqi(df_interp)
 
     purge_output_directory(output_dir)

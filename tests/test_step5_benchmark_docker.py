@@ -5,7 +5,7 @@ Verifies:
   - Benchmark results for 1x, 10x, and 50x workload scales.
   - Required metric columns: scale, framework/engine, rows/row_count, storage size,
     runtime/processing time, throughput, compression ratio, partition pruning speedup.
-  - Scale row counts: 1x (280,632), 10x (2,806,320), 50x (14,031,600).
+  - Scale row counts: 1x (240,768), 10x (2,407,680), 50x (12,038,400).
   - Parquet compression efficiency: Parquet storage size < 30% of CSV (compression ratio > 70%).
 - Docker runtime contract:
   - Resource limits: 8GB RAM (-m 8g), 4 CPUs (--cpus 4).
@@ -120,11 +120,11 @@ class TestStep5BenchmarkDocker:
                 f"Benchmark results missing required scale '{required_scale}'. Present: {scales_present}"
             )
 
-        # Check row counts by scale
+        # Check row counts by scale (11 provinces x 21,888 hours)
         expected_rows = {
-            "1x": 280632,
-            "10x": 2806320,
-            "50x": 14031600,
+            "1x": 240768,
+            "10x": 2407680,
+            "50x": 12038400,
         }
 
         for scale_name, exp_count in expected_rows.items():

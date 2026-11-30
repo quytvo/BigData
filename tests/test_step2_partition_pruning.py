@@ -40,22 +40,22 @@ TARGET_PROVINCES = [
 ]
 
 EXPECTED_STATION_ROWS = {
-    "HCM": 101475,
-    "Hưng Yên": 51327,
-    "Đà Nẵng": 51076,
-    "Hà Nội": 50482,
-    "Gia Lai": 32638,
-    "Bắc Ninh": 25849,
-    "Hải Phòng": 25626,
-    "Quảng Ngãi": 25617,
-    "Lâm Đồng": 25590,
-    "Tây Ninh": 25483,
-    "Ninh Bình": 24849,
+    "HCM": 86627,
+    "Hưng Yên": 43502,
+    "Hà Nội": 43429,
+    "Đà Nẵng": 43362,
+    "Gia Lai": 26408,
+    "Bắc Ninh": 21888,
+    "Hải Phòng": 21887,
+    "Quảng Ngãi": 21885,
+    "Lâm Đồng": 21882,
+    "Tây Ninh": 21602,
+    "Ninh Bình": 21082,
 }
 
-EXPECTED_TOTAL_STATION_ROWS = 440012
-EXPECTED_PROVINCE_HOURS = 25512
-EXPECTED_TOTAL_PROVINCE_ROWS = 280632
+EXPECTED_TOTAL_STATION_ROWS = 373554
+EXPECTED_PROVINCE_HOURS = 21888
+EXPECTED_TOTAL_PROVINCE_ROWS = 240768
 
 
 class TestStep2PartitionPruning:

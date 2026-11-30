@@ -1,0 +1,3 @@
+province_id,province_name,station_id,station_code,station_name,latitude,longitude,datetime,pm25,aqi,pm10
+PROV_DEMO,Hà Nội,ST_HN_02,HN_02,Hà Nội Station HN_02,21.0285,105.8542,2026-06-30 10:30:00,90.0,160.0,110.0
+PROV_DEMO,Hà Nội,ST_HN_LATE,HN_LATE,Hà Nội Station HN_LATE,21.0285,105.8542,2026-06-30 07:00:00,200.0,250.0,260.0

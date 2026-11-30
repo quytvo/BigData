@@ -1,7 +1,7 @@
-"""Measure the real Spark Gold ETL and Global ANN training on nine provinces.
+"""Measure the real Spark Gold ETL and Global ANN training across Silver provinces.
 
 Run in the project Docker image (PySpark, PyTorch, pyarrow, psutil installed):
-  python3 work_load.py --provinces "HCM,Hà Nội,..." --epochs 250
+  python3 work_load.py --epochs 80 --patience 50
 The profile is written only after every measured operation succeeds.
 """
 from __future__ import annotations
@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
 if hasattr(sys.stdout, "reconfigure"):
@@ -32,10 +33,13 @@ def parquet_rows(path: Path, parquet) -> int:
 
 
 def province_part(root: Path, province: str) -> Path:
-    part = root / f"province_name={province}"
-    if not part.is_dir():
-        raise FileNotFoundError(f"Missing partition: {part}")
-    return part
+    direct = root / f"province_name={province}"
+    if direct.is_dir():
+        return direct
+    for candidate in root.glob("province_name=*"):
+        if candidate.is_dir() and unquote(candidate.name.split("=", 1)[1]) == province:
+            return candidate
+    raise FileNotFoundError(f"Missing partition for {province} under {root}")
 
 
 def snapshot_cpu(psutil) -> tuple[float, float]:
@@ -83,9 +87,9 @@ def measured(psutil, operation):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provinces", help="Comma-separated names of exactly nine provinces; default is nine largest TEDP partitions")
-    parser.add_argument("--epochs", type=int, default=250)
-    parser.add_argument("--patience", type=int, default=30)
+    parser.add_argument("--provinces", help="Comma-separated province names; default is all Silver TEDP partitions")
+    parser.add_argument("--epochs", type=int, default=80)
+    parser.add_argument("--patience", type=int, default=50)
     parser.add_argument("--output", type=Path, default=ROOT / "output/cloudsim_benchmark/workload_profile.csv")
     args = parser.parse_args()
     if args.epochs < 1 or args.patience < 1:
@@ -96,20 +100,20 @@ def main() -> None:
     import torch
     from spark_session import get_spark_session
     from spark_feature_engineering import build_gold_features_dataframe
-    from train_global_ann import (DEFAULT_BEST_CONFIG, build_spatial_prior_matrix,
+    from train_global_ann import (DEFAULT_BEST_CONFIG,
                                   load_features_dataset, prepare_spatiotemporal_splits,
                                   train_ann_with_config)
 
     tedp = ROOT / "lakehouse_storage/silver/tedp_province"
     weather = ROOT / "lakehouse_storage/silver/weather_province"
-    available = [p.name.split("=", 1)[1] for p in tedp.glob("province_name=*") if p.is_dir()]
+    available = [unquote(p.name.split("=", 1)[1]) for p in tedp.glob("province_name=*") if p.is_dir()]
     if args.provinces:
-        provinces = [p.strip() for p in args.provinces.split(",")]
+        provinces = [p.strip() for p in args.provinces.split(",") if p.strip()]
     else:
-        provinces = sorted(available, key=lambda p: (-size_bytes(province_part(tedp, p)), p))[:9]
-    if len(provinces) != 9 or len(set(provinces)) != 9 or any(p not in available for p in provinces):
-        parser.error("select nine distinct provinces present in the Silver TEDP table")
-    print("Measured provinces:", ", ".join(provinces), flush=True)
+        provinces = sorted(available, key=lambda p: (-size_bytes(province_part(tedp, p)), p))
+    if not provinces or len(set(provinces)) != len(provinces) or any(p not in available for p in provinces):
+        parser.error("select distinct provinces present in the Silver TEDP table")
+    print(f"Measured provinces ({len(provinces)}):", ", ".join(provinces), flush=True)
 
     rows = []
     allocated_cores, memory_limit_mb = container_limits(psutil)
@@ -131,15 +135,15 @@ def main() -> None:
                     raise RuntimeError("Spark Gold warmup produced no rows")
                 print(f"Completed real Spark Gold warmup {warmup_index + 1}/4", flush=True)
             for province in provinces:
-                output = gold / f"province_name={province}"
 
                 def run_spark():
                     df = build_gold_features_dataframe(spark, tedp, weather,
                                                        province_name=province)
                     df.write.mode("append").partitionBy("province_name").parquet(str(gold))
-                    return parquet_rows(output, pq)
+                    output_dir = province_part(gold, province)
+                    return parquet_rows(output_dir, pq), output_dir
 
-                count, wall, cpu, rss = measured(psutil, run_spark)
+                (count, output_dir), wall, cpu, rss = measured(psutil, run_spark)
                 if count == 0:
                     raise RuntimeError(f"Spark generated no Gold rows for {province}")
                 input_mb = (size_bytes(province_part(tedp, province)) +
@@ -148,7 +152,7 @@ def main() -> None:
                 rows.append({"task_id": f"MAP_{len(rows)+1:02}", "task_stage": "MAP_DATA_PREP",
                              "province_name": province, "input_rows": input_rows, "output_rows": count,
                              "input_size_mb": round(input_mb, 6),
-                             "output_size_mb": round(size_bytes(output)/1e6, 6),
+                             "output_size_mb": round(size_bytes(output_dir)/1e6, 6),
                              "wall_time_sec": round(wall, 6), "total_cpu_time_sec": round(cpu, 6),
                              "observed_rss_mb": round(rss, 3), "measurement_source": "measured",
                              "operation": "spark_feature_engineering.build_gold_features_dataframe+parquet_write",
@@ -161,8 +165,7 @@ def main() -> None:
 
         def run_ann():
             feats, meta, continuous, _, columns = load_features_dataset(
-                use_parquet=True, provinces=provinces, gold_features_dir=gold,
-                allow_csv_fallback=False)
+                use_parquet=True, provinces=provinces, gold_features_dir=gold)
             feats = feats[feats.province_name.isin(provinces)].copy()
             meta = meta[meta.province_name.isin(provinces)].copy().sort_values("station_idx")
             ids = meta.station_id.astype(str).tolist()
@@ -171,9 +174,8 @@ def main() -> None:
             feats["station_idx"] = feats.station_id.astype(str).map(index)
             columns = [c for c in columns if not c.startswith("station_id_") or c[11:] in ids]
             split = prepare_spatiotemporal_splits(feats, meta, continuous, columns)
-            prior = build_spatial_prior_matrix(meta)
             model, _, best_epoch, _, history = train_ann_with_config(
-                split, prior, dict(DEFAULT_BEST_CONFIG), args.epochs, args.patience,
+                split, dict(DEFAULT_BEST_CONFIG), args.epochs, args.patience,
                 torch.device("cpu"), verbose=False)
             if not history:
                 raise RuntimeError("Global ANN produced no training epochs")
@@ -181,11 +183,14 @@ def main() -> None:
             return len(feats), best_epoch, len(history)
 
         (ann_rows, best_epoch, epochs_run), ann_wall, ann_cpu, ann_rss = measured(psutil, run_ann)
-        if ann_rows != sum(row["output_rows"] for row in rows):
-            raise RuntimeError("ANN training rows differ from the measured Spark Gold output")
+        total_gold_rows = sum(row["output_rows"] for row in rows)
+        if ann_rows not in (total_gold_rows, total_gold_rows - 24 * len(provinces)):
+            raise RuntimeError(
+                f"ANN training rows ({ann_rows}) differ from measured Spark Gold output ({total_gold_rows})"
+            )
         gold_mb = sum(size_bytes(province_part(gold, p)) for p in provinces) / 1e6
         rows.append({"task_id": "ANN_FULL_TRAIN", "task_stage": "REDUCE_ANN_FULL_TRAIN",
-                     "province_name": "ALL_9_PROVINCES", "input_rows": ann_rows,
+                     "province_name": f"ALL_{len(provinces)}_PROVINCES", "input_rows": ann_rows,
                      "output_rows": ann_rows, "input_size_mb": round(gold_mb, 6),
                      "output_size_mb": 0, "wall_time_sec": round(ann_wall, 6),
                      "total_cpu_time_sec": round(ann_cpu, 6), "observed_rss_mb": round(ann_rss, 3),

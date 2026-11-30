@@ -1,0 +1,7 @@
+﻿model,family,val_rmse,test_rmse,test_mae,test_r2,vs_persistence_pct,provinces_beating_persistence,peak_gt50_recall_pct,peak_gt50_rmse,train_sec
+Global ANN (Proposed),Proposed Deep Learning,16.7335,14.2793,9.0279,0.6131,18.76,10/11,62.66,28.5882,232.04
+Random Forest (Bagging),Tree Bagging,17.5912,14.2946,8.9201,0.6123,18.67,10/11,55.4,30.0633,20.41
+LightGBM (GBDT),GBDT,17.2421,14.3707,8.9552,0.6081,18.24,10/11,54.47,30.4472,1.11
+"Vanilla MLP (MSE, No Residual)",Deep Learning Baseline,17.8735,14.7128,9.3907,0.5893,16.29,9/11,54.65,30.6978,34.05
+Ridge Regression (L2),Linear,17.5824,14.7372,9.511,0.5879,16.15,9/11,56.06,29.6854,0.06
+Persistence 24h (Naive),Naive,20.6614,17.5762,10.7167,0.4138,0.0,0/11,63.04,33.1644,0.0

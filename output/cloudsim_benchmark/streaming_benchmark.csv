@@ -1,0 +1,3 @@
+scenario,input_rows,wall_sec,throughput_rows_per_sec,rows_dropped_by_watermark,finalized_windows,duplicates_after_restart,restart_noop_sec,checkpoint_kb
+watermark_4_microbatches_demo,11,23.809,0.46,1,5,0,0.331,14.89
+bulk_microbatch_1000_rows_availableNow,1001,9.568,104.62,0,1000,0,0.0,94.45

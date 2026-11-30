@@ -1,0 +1,556 @@
+{
+  "schema_version": 1,
+  "feature_version": "gold_v2.0",
+  "source_vintage": "era5_reanalysis_perfect_prognosis_t_plus_24h",
+  "gold_parquet_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\gold\\global_ann_features",
+  "total_gold_columns": 70,
+  "total_materialized_features": 58,
+  "active_global_ann_features": 39,
+  "legacy_or_collinear_features": 19,
+  "dependency_radius_hours": {
+    "affected_origin_lookback_from_silver_change": 24,
+    "affected_origin_lookahead_from_silver_change": 48,
+    "silver_read_halo_padding_hours": 72
+  },
+  "meteorology_assumption": {
+    "mode": "perfect_prognosis_era5_reanalysis",
+    "note": "Future weather features at target_time=origin_time+24h and w_fwd24 are sourced from ERA5 reanalysis archive; live serving must monitor NWP forecast drift."
+  },
+  "lineage": {
+    "silver_sources": [
+      "lakehouse_storage/silver/tedp_province",
+      "lakehouse_storage/silver/weather_province"
+    ],
+    "spatial_bounds": {
+      "lat_min": 10.5391,
+      "lat_max": 21.301503,
+      "lon_min": 105.81825,
+      "lon_max": 109.2198
+    }
+  },
+  "features": [
+    {
+      "name": "pm25_lag0",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_lag1",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 1,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_lag3",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 3,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_lag6",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 6,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_lag12",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 12,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_lag24",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 24,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_roll6",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 6,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_roll24",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 24,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_diff_1h",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 1,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_diff_24h",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 24,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm25_std24",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 24,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "pm10_lag0",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "aqi_lag0",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "temperature_2m",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "relative_humidity_2m",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "dew_point_2m",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "surface_pressure",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "precipitation",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "wind_speed_10m",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "wind_direction_10m",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "boundary_layer_height",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "wind_dir_sin",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "wind_dir_cos",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "dew_point_deficit",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "ventilation_coef",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "temp_diff_24h",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "pressure_diff_24h",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "pblh_diff_24h",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "precip_sum_24h",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "hour",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "day_of_week",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "hour_sin",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "calendar_deterministic"
+    },
+    {
+      "name": "hour_cos",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "calendar_deterministic"
+    },
+    {
+      "name": "dow_sin",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "calendar_deterministic"
+    },
+    {
+      "name": "dow_cos",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "calendar_deterministic"
+    },
+    {
+      "name": "latitude_norm",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "longitude_norm",
+      "group": "canonical_49",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "is_weekend",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "calendar_deterministic"
+    },
+    {
+      "name": "station_id_28429342215451431160939106654",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106668",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106697_hcm",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106671",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106677",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106674",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106682",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106688",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106694",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106700",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "station_id_28429342215451431160939106662",
+      "group": "canonical_49",
+      "used_by_global_ann": false,
+      "active_in_ann": false,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "blh_mean_24h",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "blh_min_24h",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "wind_mean_24h",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "vent_mean_24h",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "rh_mean_24h",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "rain_hours_24h",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 24,
+      "source_vintage": "era5_reanalysis_perfect_prognosis"
+    },
+    {
+      "name": "pm25_lag48",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 48,
+      "lookahead_hours": 0,
+      "source_vintage": "tedp_air_quality_historical"
+    },
+    {
+      "name": "day_of_year_sin",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    },
+    {
+      "name": "day_of_year_cos",
+      "group": "extra_9_catalyst",
+      "used_by_global_ann": true,
+      "active_in_ann": true,
+      "lookback_hours": 0,
+      "lookahead_hours": 0,
+      "source_vintage": "static_geography"
+    }
+  ],
+  "updated_at": "2026-11-29 20:44:28"
+}

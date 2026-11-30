@@ -1,0 +1,252 @@
+{
+  "generated_at_utc": "2026-11-29T13:44:29.452161+00:00",
+  "dq_metrics": {
+    "silver": {
+      "tedp_province": {
+        "imputed_pm25_rows": 4489,
+        "pm25_mean": 28.78811245591569,
+        "pm25_max": 337.40765019607846,
+        "key_nulls": 0,
+        "aqi_min": 0.505,
+        "max_datetime": "2026-06-30 23:00:00",
+        "float_nulls": 0,
+        "aqi_max": 387.40765019607846,
+        "min_datetime": "2024-01-01 00:00:00",
+        "total_rows": 240768,
+        "inserted_rows": 4489,
+        "pm25_min": 0.2219604395604395,
+        "negative_pm25_rows": 0
+      },
+      "weather_province": {
+        "blh_min": 10.0,
+        "key_nulls": 0,
+        "temp_min": 6.45,
+        "max_datetime": "2026-06-30 23:00:00",
+        "weather_nulls": 0,
+        "min_datetime": "2024-01-01 00:00:00",
+        "total_rows": 240768,
+        "temp_max": 41.75,
+        "blh_max": 3030.0
+      }
+    },
+    "gold": {
+      "pm25_lag0_min": 0.2219604395604395,
+      "y_nulls": 0,
+      "rain_hours_24h_max": 24.0,
+      "max_origin_time": "2026-06-29 23:00:00",
+      "y_max": 337.40765019607846,
+      "pm25_lag48_nulls": 264,
+      "blh_mean_24h_min": 62.5,
+      "pm25_lag0_max": 337.40765019607846,
+      "y_mean": 28.772418917861703,
+      "total_rows": 240240,
+      "y_min": 0.2219604395604395,
+      "min_target_time": "2024-01-03 00:00:00",
+      "max_target_time": "2026-06-30 23:00:00",
+      "min_origin_time": "2024-01-02 00:00:00",
+      "non_lag48_nulls": 0,
+      "blh_mean_24h_max": 1599.7916666666667,
+      "rain_hours_24h_min": 0.0
+    }
+  },
+  "parquet_layout": {
+    "tedp_province": {
+      "exists": true,
+      "table_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\silver\\tedp_province",
+      "time_col": "datetime",
+      "partitions": 11,
+      "total_files": 11,
+      "one_file_per_partition": true,
+      "all_partitions_sorted_ascending": true,
+      "per_partition": {
+        "Bắc Ninh": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Gia Lai": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "HCM": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Hà Nội": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Hưng Yên": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Hải Phòng": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Lâm Đồng": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Ninh Bình": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Quảng Ngãi": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Tây Ninh": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Đà Nẵng": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        }
+      }
+    },
+    "weather_province": {
+      "exists": true,
+      "table_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\silver\\weather_province",
+      "time_col": "datetime",
+      "partitions": 11,
+      "total_files": 11,
+      "one_file_per_partition": true,
+      "all_partitions_sorted_ascending": true,
+      "per_partition": {
+        "Bắc Ninh": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Gia Lai": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "HCM": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Hà Nội": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Hưng Yên": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Hải Phòng": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Lâm Đồng": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Ninh Bình": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Quảng Ngãi": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Tây Ninh": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        },
+        "Đà Nẵng": {
+          "files": 1,
+          "rows": 21888,
+          "sorted_ascending": true
+        }
+      }
+    },
+    "global_ann_features": {
+      "exists": true,
+      "table_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\gold\\global_ann_features",
+      "time_col": "target_time",
+      "partitions": 11,
+      "total_files": 11,
+      "one_file_per_partition": true,
+      "all_partitions_sorted_ascending": true,
+      "per_partition": {
+        "Bắc Ninh": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Gia Lai": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "HCM": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Hà Nội": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Hưng Yên": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Hải Phòng": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Lâm Đồng": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Ninh Bình": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Quảng Ngãi": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Tây Ninh": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        },
+        "Đà Nẵng": {
+          "files": 1,
+          "rows": 21840,
+          "sorted_ascending": true
+        }
+      }
+    }
+  }
+}

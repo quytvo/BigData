@@ -1,0 +1,13 @@
+scale,config,config_name,region,vm_type,vm_count,vcpus_per_vm,ram_gb_per_vm,price_usd_per_hour,makespan_sec,speedup,cpu_efficiency_pct,simulated_cost_usd,boot_sec,network_mbps,c2_core_factor,storage_format,measured_query_sec_per_province,measured_scanned_mb_per_province,ann_cpu_seconds_scaled,simulation_engine
+1x,single,Config 1 (Single VM),asia-southeast1,e2-standard-2,1,2,8,0.0736,639.6164,1.0,92.6412,0.013084,30.0,1000.0,1.3,csv,0.8038,87.67,1129.38,CloudSim Plus 8.5.7
+1x,balanced,Config 2 (Balanced Cluster),asia-southeast1,e2-standard-4,3,4,16,0.1472,318.9888,2.0051,30.9544,0.039253,30.0,1000.0,1.3,parquet,0.2923,1.22,1129.38,CloudSim Plus 8.5.7
+1x,max_parallel,Config 3 (Max-Parallel Cluster),asia-southeast1,c2-standard-8,11,8,32,0.4578,139.7923,4.5755,7.4059,0.195837,30.0,1000.0,1.3,parquet,0.2923,1.22,1129.38,CloudSim Plus 8.5.7
+1x,elastic,Config 4 (Elastic Cluster),asia-southeast1,e2-standard-4,3,4,16,0.1472,319.0988,2.0044,75.7047,0.017991,30.0,1000.0,1.3,parquet,0.2923,1.22,1129.38,CloudSim Plus 8.5.7
+10x,single,Config 1 (Single VM),asia-southeast1,e2-standard-2,1,2,8,0.0736,6080.1288,1.0,97.4715,0.124323,30.0,1000.0,1.3,csv,4.1884,876.66,11293.8,CloudSim Plus 8.5.7
+10x,balanced,Config 2 (Balanced Cluster),asia-southeast1,e2-standard-4,3,4,16,0.1472,2906.3441,2.092,33.9847,0.356592,30.0,1000.0,1.3,parquet,0.2092,12.22,11293.8,CloudSim Plus 8.5.7
+10x,max_parallel,Config 3 (Max-Parallel Cluster),asia-southeast1,c2-standard-8,11,8,32,0.4578,1122.5089,5.4166,9.2293,1.57089,30.0,1000.0,1.3,parquet,0.2092,12.22,11293.8,CloudSim Plus 8.5.7
+10x,elastic,Config 4 (Elastic Cluster),asia-southeast1,e2-standard-4,3,4,16,0.1472,2906.4541,2.0919,96.8113,0.125202,30.0,1000.0,1.3,parquet,0.2092,12.22,11293.8,CloudSim Plus 8.5.7
+50x,single,Config 1 (Single VM),asia-southeast1,e2-standard-2,1,2,8,0.0736,30283.9474,1.0,97.8485,0.61916,30.0,1000.0,1.3,csv,21.4015,4383.31,56469.0,CloudSim Plus 8.5.7
+50x,balanced,Config 2 (Balanced Cluster),asia-southeast1,e2-standard-4,3,4,16,0.1472,14408.4741,2.1018,34.2764,1.767504,30.0,1000.0,1.3,parquet,0.5346,61.1,56469.0,CloudSim Plus 8.5.7
+50x,max_parallel,Config 3 (Max-Parallel Cluster),asia-southeast1,c2-standard-8,11,8,32,0.4578,5490.8369,5.5154,9.4346,7.680994,30.0,1000.0,1.3,parquet,0.5346,61.1,56469.0,CloudSim Plus 8.5.7
+50x,elastic,Config 4 (Elastic Cluster),asia-southeast1,e2-standard-4,3,4,16,0.1472,14408.557,2.1018,99.201,0.610757,30.0,1000.0,1.3,parquet,0.5346,61.1,56469.0,CloudSim Plus 8.5.7

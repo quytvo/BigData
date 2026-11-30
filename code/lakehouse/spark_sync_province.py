@@ -8,11 +8,11 @@ Key Transformation Responsibilities:
 2. Floors datetime to hourly granularity and deduplicates on (station_code, datetime).
 3. Disambiguates node_id (e.g., HCM -> 28429342215451431160939106697_hcm).
 4. Masks median-filled records (col_median_filled == 1 -> NULL) to isolate authentic measurements.
-5. Filters 4-year synchronized time window: 2023-12-11 00:00:00 to 2026-11-07 23:00:00 (25,512 hours).
+5. Filters synchronized time window: 2024-01-01 00:00:00 to 2026-06-30 23:00:00 (21,888 hours).
 6. Eliminates late-installed stations (BDi_KKXQ_KHITPH in Gia Lai) to prevent artificial step changes.
 7. Filters 11 core monitoring provinces meeting >= 80% temporal coverage.
 8. Aggregates station measurements to province spatial centroids (KnowAir pattern).
-9. Generates continuous 25,512-hour grid (11 provinces x 25,512 = 280,632 rows).
+9. Generates continuous 21,888-hour grid (11 provinces x 21,888 = 240,768 rows).
 10. Implements pure Catalyst bidirectional time interpolation (limit_direction="both") filling 100% missing values.
 11. Computes continuous missing run lengths (pm25_gap_hours) using pure Catalyst arithmetic.
 12. Formats station_name and station_short_name matching Pandas string representation ("Trung bình 1.0 trạm").
@@ -27,9 +27,15 @@ import argparse
 import logging
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from pyspark.sql import DataFrame, SparkSession
+if "pytest" not in sys.modules and hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+from pyspark.sql import DataFrame, Observation, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import (
     DoubleType,
@@ -47,9 +53,19 @@ if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
 try:
-    from spark_session import get_project_root, get_spark_session, wait_for_webui
+    from spark_session import (
+        get_project_root,
+        get_spark_session,
+        serialize_observation_metrics,
+        wait_for_webui,
+    )
 except ImportError:
-    from code.lakehouse.spark_session import get_project_root, get_spark_session, wait_for_webui
+    from code.lakehouse.spark_session import (
+        get_project_root,
+        get_spark_session,
+        serialize_observation_metrics,
+        wait_for_webui,
+    )
 
 logger = logging.getLogger("AirQualityLakehouse.SyncProvince")
 
@@ -70,12 +86,22 @@ TARGET_PROVINCES: List[str] = [
     "Đà Nẵng",
 ]
 
-START_TIMESTAMP = "2023-12-11 00:00:00"
-END_TIMESTAMP = "2026-11-07 23:00:00"
-EXPECTED_HOURS_PER_PROVINCE = 25512
-EXPECTED_TOTAL_ROWS = 280632  # 11 * 25512
+START_TIMESTAMP = "2024-01-01 00:00:00"
+END_TIMESTAMP = "2026-06-30 23:00:00"
+EXPECTED_HOURS_PER_PROVINCE = 21888
+EXPECTED_TOTAL_ROWS = 240768  # 11 * 21888
 
 POLLUTANT_COLS: List[str] = ["pm25", "pm10", "aqi"]
+WEATHER_FLOAT_COLS: Tuple[str, ...] = (
+    "temperature_2m",
+    "relative_humidity_2m",
+    "dew_point_2m",
+    "surface_pressure",
+    "precipitation",
+    "wind_speed_10m",
+    "wind_direction_10m",
+    "boundary_layer_height",
+)
 
 OUTPUT_COLS: List[str] = [
     "province_id",
@@ -107,6 +133,10 @@ OUTPUT_COLS: List[str] = [
     "is_inserted",
     "n_stations_member",
     "n_stations_valid_pm25",
+    "station_coverage_ratio",
+    "pm25_min",
+    "pm25_max",
+    "pm25_std",
     "pm25_gap_hours",
 ]
 
@@ -171,6 +201,9 @@ def resolve_end_timestamp(
     else:
         last_full_day_end = max_dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=1)
         resolved = last_full_day_end.strftime("%Y-%m-%d %H:00:00")
+
+    if not keep_partial and resolved > END_TIMESTAMP:
+        resolved = END_TIMESTAMP
 
     logger.info(
         "Dynamically resolved end_timestamp='%s' from max_dt='%s' (include_partial_day=%s)",
@@ -285,15 +318,29 @@ def aggregate_and_interpolate_province_grid(
     members_meta: DataFrame,
     start_timestamp: str = START_TIMESTAMP,
     end_timestamp: str = END_TIMESTAMP,
+    imputation_mode: str = "bidirectional",
+    max_ffill_hours: int = 6,
 ) -> DataFrame:
-    """Generates continuous hourly grid per province and applies pure Catalyst bidirectional interpolation."""
-    logger.info("Aggregating hourly measurements per province...")
+    """Generates continuous hourly grid per province with spatial stats, coverage ratio, and Catalyst imputation.
 
-    # Mean calculation across active stations (Catalyst avg automatically skips NULLs)
+    - `imputation_mode="bidirectional"` (default): backward-compatible bidirectional time interpolation.
+    - `imputation_mode="causal"`: strictly past-only bounded forward-fill (`<= max_ffill_hours`) with
+      causal `pm25_gap_hours` and zero future lookahead (`w_desc` is not constructed).
+    """
+    mode = (imputation_mode or "bidirectional").strip().lower()
+    if mode not in ("bidirectional", "causal"):
+        raise ValueError(f"Unsupported imputation_mode={mode!r}; expected 'bidirectional' or 'causal'.")
+
+    logger.info("Aggregating hourly measurements & intra-province spatial stats per province...")
+
+    # Mean + spatial distribution (min/max/std) across active stations (Catalyst skips NULLs)
     agg_df = (
         df.groupBy("node_id", "datetime")
         .agg(
             F.avg("pm25").alias("pm25_raw"),
+            F.min("pm25").alias("pm25_min_raw"),
+            F.max("pm25").alias("pm25_max_raw"),
+            F.stddev_samp("pm25").alias("pm25_std_raw"),
             F.avg("pm10").alias("pm10_raw"),
             F.avg("aqi").alias("aqi_raw"),
             F.count("pm25").alias("n_stations_valid_pm25"),
@@ -301,9 +348,10 @@ def aggregate_and_interpolate_province_grid(
     )
 
     logger.info(
-        "Generating continuous hourly grid sequence [%s -> %s] across 11 provinces...",
+        "Generating continuous hourly grid sequence [%s -> %s] across 11 provinces (mode=%s)...",
         start_timestamp,
         end_timestamp,
+        mode,
     )
     time_grid = spark.sql(f"""
         SELECT explode(sequence(
@@ -313,38 +361,111 @@ def aggregate_and_interpolate_province_grid(
         )) AS datetime
     """)
 
-    full_grid = time_grid.crossJoin(members_meta)
+    # BroadcastNestedLoopJoin: members_meta is a tiny 11-row dimension table (< 2 KB)
+    full_grid = time_grid.crossJoin(F.broadcast(members_meta))
 
     # Left join full grid with hourly aggregated observations
     grid_data = full_grid.join(agg_df, on=["node_id", "datetime"], how="left")
 
-    grid_data = (
-        grid_data
-        .withColumn(
-            "n_stations_valid_pm25",
-            F.coalesce(F.col("n_stations_valid_pm25"), F.lit(0)).cast(IntegerType())
-        )
-        .withColumn(
-            "is_inserted",
-            F.when(F.col("pm25_raw").isNull(), F.lit(1)).otherwise(F.lit(0)).cast(IntegerType())
-        )
-    )
-
-    logger.info("Executing pure Catalyst bidirectional time interpolation and pm25_gap_hours calculation...")
     w_pre = Window.partitionBy("province_name").orderBy(F.col("datetime").asc()).rowsBetween(Window.unboundedPreceding, -1)
-    w_desc = Window.partitionBy("province_name").orderBy(F.col("datetime").desc()).rowsBetween(Window.unboundedPreceding, -1)
-
     t_cur = F.unix_timestamp(F.col("datetime"))
     t_start = F.unix_timestamp(F.lit(start_timestamp))
     t_end = F.unix_timestamp(F.lit(end_timestamp))
 
-    # 1. Compute continuous gap lengths for PM2.5
+    n_valid_expr = F.coalesce(F.col("n_stations_valid_pm25"), F.lit(0)).cast(IntegerType())
+    cov_ratio_expr = (
+        F.when(F.col("n_stations_member") > 0, n_valid_expr.cast(DoubleType()) / F.col("n_stations_member").cast(DoubleType()))
+        .otherwise(F.lit(0.0))
+        .cast(DoubleType())
+    )
+    pm25_std_expr = (
+        F.when(n_valid_expr > 0, F.coalesce(F.col("pm25_std_raw"), F.lit(0.0)))
+        .otherwise(F.lit(0.0))
+        .cast(DoubleType())
+    )
+
+    base_cols = [c for c in grid_data.columns if c not in ("n_stations_valid_pm25", "pm25_std_raw")]
+    stage1_exprs = [
+        *[F.col(c) for c in base_cols],
+        n_valid_expr.alias("n_stations_valid_pm25"),
+        cov_ratio_expr.alias("station_coverage_ratio"),
+        pm25_std_expr.alias("pm25_std"),
+        F.when(F.col("pm25_raw").isNull(), F.lit(1)).otherwise(F.lit(0)).cast(IntegerType()).alias("is_inserted"),
+    ]
+
+    if mode == "causal":
+        logger.info("Executing CAUSAL (forward-only, max_ffill=%dh) time imputation (zero future leakage)...", max_ffill_hours)
+        for col in POLLUTANT_COLS:
+            raw_col = f"{col}_raw"
+            is_valid = F.col(raw_col).isNotNull() & (~F.isnan(F.col(raw_col)))
+            valid_t = F.when(is_valid, t_cur)
+            valid_y = F.when(is_valid, F.col(raw_col))
+            stage1_exprs.extend([
+                F.last(valid_t, ignorenulls=True).over(w_pre).alias(f"_t_pre_{col}"),
+                F.last(valid_y, ignorenulls=True).over(w_pre).alias(f"_y_pre_{col}"),
+            ])
+
+        grid_stage1 = grid_data.select(*stage1_exprs)
+
+        is_valid_pm25 = F.col("pm25_raw").isNotNull() & (~F.isnan(F.col("pm25_raw")))
+        t_pre_pm25 = F.col("_t_pre_pm25")
+        pm25_gap_hours_expr = (
+            F.when(is_valid_pm25, F.lit(0))
+            .when(t_pre_pm25.isNotNull(), ((t_cur - t_pre_pm25) / 3600).cast(IntegerType()))
+            .otherwise(((t_cur - t_start) / 3600 + 1).cast(IntegerType()))
+        )
+
+        raw_drop_cols = {f"{col}_raw" for col in POLLUTANT_COLS} | {"pm25_min_raw", "pm25_max_raw"}
+        keep_base_cols = [c for c in base_cols if c not in raw_drop_cols] + [
+            "n_stations_valid_pm25", "station_coverage_ratio", "pm25_std", "is_inserted",
+        ]
+        stage2_exprs = [
+            *[F.col(c) for c in keep_base_cols],
+            pm25_gap_hours_expr.alias("pm25_gap_hours"),
+        ]
+        max_sec = int(max_ffill_hours) * 3600
+        for col in POLLUTANT_COLS:
+            raw_col = f"{col}_raw"
+            is_valid = F.col(raw_col).isNotNull() & (~F.isnan(F.col(raw_col)))
+            t_pre = F.col(f"_t_pre_{col}")
+            y_pre = F.col(f"_y_pre_{col}")
+            causal_val = (
+                F.when(is_valid, F.col(raw_col))
+                .when(y_pre.isNotNull() & ((t_cur - t_pre) <= F.lit(max_sec)), y_pre)
+                .otherwise(F.lit(None))
+            )
+            imputed_flag = F.when((~is_valid) & causal_val.isNotNull(), F.lit(1)).otherwise(F.lit(0))
+            stage2_exprs.extend([
+                causal_val.cast(DoubleType()).alias(col),
+                imputed_flag.cast(IntegerType()).alias(f"{col}_imputed"),
+            ])
+            if col == "pm25":
+                stage2_exprs.extend([
+                    F.coalesce(F.col("pm25_min_raw"), causal_val).cast(DoubleType()).alias("pm25_min"),
+                    F.coalesce(F.col("pm25_max_raw"), causal_val).cast(DoubleType()).alias("pm25_max"),
+                ])
+        return grid_stage1.select(*stage2_exprs)
+
+    logger.info("Executing pure Catalyst bidirectional time interpolation and pm25_gap_hours calculation...")
+    w_desc = Window.partitionBy("province_name").orderBy(F.col("datetime").desc()).rowsBetween(Window.unboundedPreceding, -1)
+    for col in POLLUTANT_COLS:
+        raw_col = f"{col}_raw"
+        is_valid = F.col(raw_col).isNotNull() & (~F.isnan(F.col(raw_col)))
+        valid_t = F.when(is_valid, t_cur)
+        valid_y = F.when(is_valid, F.col(raw_col))
+        stage1_exprs.extend([
+            F.last(valid_t, ignorenulls=True).over(w_pre).alias(f"_t_pre_{col}"),
+            F.last(valid_t, ignorenulls=True).over(w_desc).alias(f"_t_post_{col}"),
+            F.last(valid_y, ignorenulls=True).over(w_pre).alias(f"_y_pre_{col}"),
+            F.last(valid_y, ignorenulls=True).over(w_desc).alias(f"_y_post_{col}"),
+        ])
+
+    grid_stage1 = grid_data.select(*stage1_exprs)
+
+    # Stage 2: Bind pm25_gap_hours_expr as Python Column var and project all pollutants in one .select(...)
     is_valid_pm25 = F.col("pm25_raw").isNotNull() & (~F.isnan(F.col("pm25_raw")))
-    valid_t_pm25 = F.when(is_valid_pm25, t_cur)
-
-    t_pre_pm25 = F.last(valid_t_pm25, ignorenulls=True).over(w_pre)
-    t_post_pm25 = F.last(valid_t_pm25, ignorenulls=True).over(w_desc)
-
+    t_pre_pm25 = F.col("_t_pre_pm25")
+    t_post_pm25 = F.col("_t_post_pm25")
     pm25_gap_hours_expr = (
         F.when(is_valid_pm25, F.lit(0))
         .when(t_pre_pm25.isNotNull() & t_post_pm25.isNotNull(), ((t_post_pm25 - t_pre_pm25) / 3600 - 1).cast(IntegerType()))
@@ -353,25 +474,28 @@ def aggregate_and_interpolate_province_grid(
         .otherwise(F.lit(0))
     )
 
-    grid_data = grid_data.withColumn("pm25_gap_hours", pm25_gap_hours_expr)
+    raw_drop_cols = {f"{col}_raw" for col in POLLUTANT_COLS} | {"pm25_min_raw", "pm25_max_raw"}
+    keep_base_cols = [c for c in base_cols if c not in raw_drop_cols] + [
+        "n_stations_valid_pm25", "station_coverage_ratio", "pm25_std", "is_inserted",
+    ]
+    stage2_exprs = [
+        *[F.col(c) for c in keep_base_cols],
+        pm25_gap_hours_expr.alias("pm25_gap_hours"),
+    ]
 
-    # 2. Bidirectional interpolation for pm25, pm10, aqi
     for col in POLLUTANT_COLS:
         raw_col = f"{col}_raw"
         is_valid = F.col(raw_col).isNotNull() & (~F.isnan(F.col(raw_col)))
-        valid_t = F.when(is_valid, t_cur)
-
-        t_pre = F.last(valid_t, ignorenulls=True).over(w_pre)
-        t_post = F.last(valid_t, ignorenulls=True).over(w_desc)
-
-        y_pre = F.last(F.when(is_valid, F.col(raw_col)), ignorenulls=True).over(w_pre)
-        y_post = F.last(F.when(is_valid, F.col(raw_col)), ignorenulls=True).over(w_desc)
+        t_pre = F.col(f"_t_pre_{col}")
+        t_post = F.col(f"_t_post_{col}")
+        y_pre = F.col(f"_y_pre_{col}")
+        y_post = F.col(f"_y_post_{col}")
 
         interp_time = (
             F.when(is_valid, F.col(raw_col))
             .when(
                 y_pre.isNotNull() & y_post.isNotNull(),
-                y_pre + (y_post - y_pre) * ((t_cur - t_pre) / (t_post - t_pre))
+                y_pre + (y_post - y_pre) * ((t_cur - t_pre) / (t_post - t_pre)),
             )
             .when(y_pre.isNull() & y_post.isNotNull(), y_post)
             .when(y_pre.isNotNull() & y_post.isNull(), y_pre)
@@ -379,19 +503,21 @@ def aggregate_and_interpolate_province_grid(
         )
 
         imputed_flag = F.when(is_valid, F.lit(0)).otherwise(F.lit(1))
+        stage2_exprs.extend([
+            interp_time.cast(DoubleType()).alias(col),
+            imputed_flag.cast(IntegerType()).alias(f"{col}_imputed"),
+        ])
+        if col == "pm25":
+            stage2_exprs.extend([
+                F.coalesce(F.col("pm25_min_raw"), interp_time).cast(DoubleType()).alias("pm25_min"),
+                F.coalesce(F.col("pm25_max_raw"), interp_time).cast(DoubleType()).alias("pm25_max"),
+            ])
 
-        grid_data = (
-            grid_data
-            .withColumn(col, interp_time.cast(DoubleType()))
-            .withColumn(f"{col}_imputed", imputed_flag.cast(IntegerType()))
-            .drop(raw_col)
-        )
-
-    return grid_data
+    return grid_stage1.select(*stage2_exprs)
 
 
 def add_province_time_features(df: DataFrame) -> DataFrame:
-    """Adds calendar and AQI category features."""
+    """Adds calendar and AQI category features in a single Catalyst projection."""
     logger.info("Deriving calendar features and standardized TCVN AQI categorization...")
 
     day_of_week_expr = (F.dayofweek(F.col("datetime")) + 5) % 7
@@ -404,9 +530,10 @@ def add_province_time_features(df: DataFrame) -> DataFrame:
         .otherwise(F.lit("evening (18-24h)"))
     )
 
-    # AQI category (TCVN: [0, 50) Tot, [50, 100) Trung binh, ..., >= 300 Nguy hai)
+    # AQI category (TCVN: [0, 50) Tot, [50, 100) Trung binh, ..., >= 300 Nguy hai); guard NULL AQI in causal mode
     aqi_cat_expr = (
-        F.when(F.col("aqi") < 50.0, F.lit("Tot"))
+        F.when(F.col("aqi").isNull() | F.isnan(F.col("aqi")), F.lit(None))
+        .when(F.col("aqi") < 50.0, F.lit("Tot"))
         .when(F.col("aqi") < 100.0, F.lit("Trung binh"))
         .when(F.col("aqi") < 150.0, F.lit("Kem"))
         .when(F.col("aqi") < 200.0, F.lit("Xau"))
@@ -414,21 +541,19 @@ def add_province_time_features(df: DataFrame) -> DataFrame:
         .otherwise(F.lit("Nguy hai"))
     )
 
-    df_out = (
-        df
-        .withColumn("year", F.year(F.col("datetime")).cast(IntegerType()))
-        .withColumn("month", F.month(F.col("datetime")).cast(IntegerType()))
-        .withColumn("day", F.dayofmonth(F.col("datetime")).cast(IntegerType()))
-        .withColumn("hour", hour_col.cast(IntegerType()))
-        .withColumn("day_of_week", day_of_week_expr.cast(IntegerType()))
-        .withColumn("day_name", F.date_format(F.col("datetime"), "EEEE"))
-        .withColumn("is_weekend", F.when(day_of_week_expr >= 5, F.lit(1)).otherwise(F.lit(0)).cast(IntegerType()))
-        .withColumn("date", F.date_format(F.col("datetime"), "yyyy-MM-dd"))
-        .withColumn("time_slot", time_slot_expr)
-        .withColumn("aqi_category", aqi_cat_expr)
-    )
-
-    return df_out.select(OUTPUT_COLS)
+    col_map = {
+        "year": F.year(F.col("datetime")).cast(IntegerType()).alias("year"),
+        "month": F.month(F.col("datetime")).cast(IntegerType()).alias("month"),
+        "day": F.dayofmonth(F.col("datetime")).cast(IntegerType()).alias("day"),
+        "hour": hour_col.cast(IntegerType()).alias("hour"),
+        "day_of_week": day_of_week_expr.cast(IntegerType()).alias("day_of_week"),
+        "day_name": F.date_format(F.col("datetime"), "EEEE").alias("day_name"),
+        "is_weekend": F.when(day_of_week_expr >= 5, F.lit(1)).otherwise(F.lit(0)).cast(IntegerType()).alias("is_weekend"),
+        "date": F.date_format(F.col("datetime"), "yyyy-MM-dd").alias("date"),
+        "time_slot": time_slot_expr.alias("time_slot"),
+        "aqi_category": aqi_cat_expr.alias("aqi_category"),
+    }
+    return df.select(*[col_map[c] if c in col_map else F.col(c) for c in OUTPUT_COLS])
 
 
 def purge_output_directory(target_dir: Path) -> None:
@@ -471,9 +596,11 @@ def sync_weather_province(
     spark: SparkSession,
     weather_csv: Path,
     weather_output_dir: Path,
-) -> None:
-    """Synchronizes and partitions Open-Meteo atmospheric features to Silver weather table."""
-    logger.info("Synchronizing Open-Meteo weather dataset from: %s", weather_csv)
+    start_timestamp: str = START_TIMESTAMP,
+    end_timestamp: str = END_TIMESTAMP,
+) -> Dict[str, Any]:
+    """Synchronizes and partitions Open-Meteo / ERA5 atmospheric features to Silver weather table."""
+    logger.info("Synchronizing weather dataset from: %s", weather_csv)
     if not weather_csv.exists():
         raise FileNotFoundError(f"Weather reference file not found: {weather_csv}")
 
@@ -484,22 +611,55 @@ def sync_weather_province(
         .csv(str(weather_csv))
     )
 
+    t_start = F.to_timestamp(F.lit(start_timestamp))
+    t_end = F.to_timestamp(F.lit(end_timestamp))
     df_weather = (
         df_weather
         .withColumn("datetime", F.to_timestamp(F.col("datetime"), "yyyy-MM-dd HH:mm:ss"))
         .filter(F.col("province_name").isin(TARGET_PROVINCES))
+        .filter((F.col("datetime") >= t_start) & (F.col("datetime") <= t_end))
     )
 
     purge_output_directory(weather_output_dir)
 
-    logger.info("Writing Silver weather dataset to: %s (partitioned by province_name)", weather_output_dir)
+    obs_weather = Observation("dq_weather_metrics")
+    weather_dq_exprs = [
+        F.count(F.lit(1)).alias("total_rows"),
+        F.min(F.date_format("datetime", "yyyy-MM-dd HH:mm:ss")).alias("min_datetime"),
+        F.max(F.date_format("datetime", "yyyy-MM-dd HH:mm:ss")).alias("max_datetime"),
+        F.sum(
+            F.when(F.col("province_name").isNull() | F.col("datetime").isNull(), 1).otherwise(0)
+        ).alias("key_nulls"),
+        F.sum(
+            sum(
+                (F.when(F.col(c).isNull() | F.isnan(F.col(c)), 1).otherwise(0) for c in WEATHER_FLOAT_COLS),
+                F.lit(0),
+            )
+        ).alias("weather_nulls"),
+        F.min("temperature_2m").alias("temp_min"),
+        F.max("temperature_2m").alias("temp_max"),
+        F.min("boundary_layer_height").alias("blh_min"),
+        F.max("boundary_layer_height").alias("blh_max"),
+    ]
+
+    logger.info(
+        "Writing Silver weather dataset to: %s (repartitioned & sorted by province_name, datetime)",
+        weather_output_dir,
+    )
+    df_weather_obs = (
+        df_weather.repartition("province_name")
+        .sortWithinPartitions("province_name", "datetime")
+        .observe(obs_weather, *weather_dq_exprs)
+    )
     (
-        df_weather.write
+        df_weather_obs.write
         .mode("overwrite")
         .partitionBy("province_name")
         .parquet(str(weather_output_dir))
     )
-    logger.info("Silver weather synchronization successfully completed.")
+    weather_dq = serialize_observation_metrics(obs_weather.get)
+    logger.info("Silver weather synchronization completed. DQ metrics: %s", weather_dq)
+    return weather_dq
 
 
 def process_province_silver(
@@ -510,8 +670,12 @@ def process_province_silver(
     weather_output_dir: Path,
     end_timestamp: Optional[str] = None,
     include_partial_day: bool = False,
-) -> DataFrame:
-    """Executes the full province-level Silver synchronization pipeline."""
+    imputation_mode: Optional[str] = None,
+    max_ffill_hours: int = 6,
+) -> Dict[str, Any]:
+    """Executes the full province-level Silver synchronization pipeline and returns in-flight DQ metrics."""
+    import os
+    resolved_mode = (imputation_mode or os.getenv("SILVER_IMPUTATION_MODE", "bidirectional")).strip().lower()
     df_station = load_station_silver(spark, station_dir)
     df_preprocessed, resolved_end_ts = preprocess_station_records(
         df_station,
@@ -524,22 +688,74 @@ def process_province_silver(
         df_preprocessed,
         members_meta,
         end_timestamp=resolved_end_ts,
+        imputation_mode=resolved_mode,
+        max_ffill_hours=max_ffill_hours,
     )
     df_final = add_province_time_features(df_grid)
 
     purge_output_directory(province_dir)
 
-    logger.info("Writing Silver province dataset to: %s (partitioned by province_name)", province_dir)
+    obs_silver = Observation("dq_silver_metrics")
+    silver_float_cols = ("pm25", "pm10", "aqi", "latitude", "longitude")
+    silver_dq_exprs = [
+        F.count(F.lit(1)).alias("total_rows"),
+        F.min(F.date_format("datetime", "yyyy-MM-dd HH:mm:ss")).alias("min_datetime"),
+        F.max(F.date_format("datetime", "yyyy-MM-dd HH:mm:ss")).alias("max_datetime"),
+        F.sum(
+            F.when(
+                F.col("province_name").isNull()
+                | F.col("station_id").isNull()
+                | F.col("datetime").isNull()
+                | F.col("pm25_gap_hours").isNull()
+                | F.col("is_inserted").isNull(),
+                1,
+            ).otherwise(0)
+        ).alias("key_nulls"),
+        F.sum(
+            sum(
+                (F.when(F.col(c).isNull() | F.isnan(F.col(c)), 1).otherwise(0) for c in silver_float_cols),
+                F.lit(0),
+            )
+        ).alias("float_nulls"),
+        F.sum(F.when(F.col("is_inserted") == 1, 1).otherwise(0)).alias("inserted_rows"),
+        F.sum(F.when(F.col("pm25_imputed") == 1, 1).otherwise(0)).alias("imputed_pm25_rows"),
+        F.sum(F.when(F.col("pm25") < 0.0, 1).otherwise(0)).alias("negative_pm25_rows"),
+        F.min("pm25").alias("pm25_min"),
+        F.max("pm25").alias("pm25_max"),
+        F.avg("pm25").alias("pm25_mean"),
+        F.min("aqi").alias("aqi_min"),
+        F.max("aqi").alias("aqi_max"),
+    ]
+
+    logger.info(
+        "Writing Silver province dataset to: %s (repartitioned & sorted by province_name, datetime)",
+        province_dir,
+    )
+    df_final_obs = (
+        df_final.repartition("province_name")
+        .sortWithinPartitions("province_name", "datetime")
+        .observe(obs_silver, *silver_dq_exprs)
+    )
     (
-        df_final.write
+        df_final_obs.write
         .mode("overwrite")
         .partitionBy("province_name")
         .parquet(str(province_dir))
     )
-    logger.info("Silver province table successfully written.")
+    silver_dq = serialize_observation_metrics(obs_silver.get)
+    logger.info("Silver province table written. DQ metrics: %s", silver_dq)
 
-    sync_weather_province(spark, weather_csv, weather_output_dir)
-    return df_final
+    weather_dq = sync_weather_province(
+        spark,
+        weather_csv,
+        weather_output_dir,
+        start_timestamp=START_TIMESTAMP,
+        end_timestamp=resolved_end_ts,
+    )
+    return {
+        "tedp_province": silver_dq,
+        "weather_province": weather_dq,
+    }
 
 
 def parse_args() -> argparse.Namespace:
@@ -570,7 +786,7 @@ def main() -> None:
     )
 
     try:
-        process_province_silver(
+        dq_metrics = process_province_silver(
             spark=spark,
             station_dir=station_dir,
             province_dir=province_dir,
@@ -579,6 +795,7 @@ def main() -> None:
             end_timestamp=args.end_timestamp,
             include_partial_day=args.include_partial_day,
         )
+        logger.info("Silver DQ Audit Summary (Observation): %s", dq_metrics)
     finally:
         if args.keep_ui:
             wait_for_webui(spark, keep_ui_seconds=args.keep_ui_seconds)

@@ -14,15 +14,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "output" / "cloudsim_benchmark"
 VM = {
-    "single": ("e2-standard-2", 2, 8, 0.0736, 1),
+    "single": ("e2-standard-4", 4, 16, 0.1472, 1),
     "balanced": ("e2-standard-4", 4, 16, 0.1472, 3),
-    "max_parallel": ("c2-standard-8", 8, 32, 0.4578, 9),
+    "max_parallel": ("e2-standard-4", 4, 16, 0.1472, 11),
+    "elastic": ("e2-standard-4", 4, 16, 0.1472, 3),
 }
+CONFIG_ORDER = ("single", "balanced", "max_parallel", "elastic")
+ELASTIC_CONFIGS = {"elastic"}
 CONFIG_NAMES = {
     "single": "Config 1 (Single VM)",
     "balanced": "Config 2 (Balanced Cluster)",
     "max_parallel": "Config 3 (Max-Parallel Cluster)",
+    "elastic": "Config 4 (Elastic Cluster)",
 }
+
+
+def vm_count_for(key: str, n_tasks: int) -> int:
+    """Return configured cluster VM count (1, 3, 1 VM/province=11, or 3->1 elastic)."""
+    if key == "max_parallel":
+        return n_tasks
+    return VM[key][4]
 
 
 @dataclass(frozen=True)
@@ -31,6 +42,23 @@ class Task:
     cpu_seconds: float
     output_mb: float
     input_rows: int = 0
+    wall_seconds: float | None = None
+    allocated_cores: float = 4.0
+
+
+def effective_task_seconds(cpu_seconds: float, wall_seconds: float | None,
+                           allocated_cores: float, target_cores: float,
+                           core_factor: float) -> float:
+    """Return per-VM execution time in seconds.
+
+    When measured wall_time_sec is available on the exact same vCPU count as the
+    target VM (4 vCPU Docker -> e2-standard-4), use measured wall_time_sec directly
+    instead of assuming ideal 100% intra-node multi-core scaling (cpu_sec / cores).
+    """
+    if (wall_seconds is not None and wall_seconds > 0
+            and abs(target_cores - allocated_cores) < 1e-6):
+        return wall_seconds / core_factor
+    return cpu_seconds / (target_cores * core_factor)
 
 
 def positive(row: dict, field: str) -> float:
@@ -43,12 +71,12 @@ def positive(row: dict, field: str) -> float:
     return value
 
 
-def read_profile(path: Path) -> tuple[list[Task], float]:
+def read_profile_with_wall(path: Path) -> tuple[list[Task], float, float | None, float]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     maps = [row for row in rows if row.get("task_stage") == "MAP_DATA_PREP"]
-    if len(maps) != 9 or len({row["province_name"] for row in maps}) != 9:
-        raise ValueError("workload_profile.csv must contain exactly nine distinct MAP_DATA_PREP provinces")
+    if not maps or len({row["province_name"] for row in maps}) != len(maps):
+        raise ValueError("workload_profile.csv must contain distinct MAP_DATA_PREP provinces")
     ann = [row for row in rows if row.get("task_stage") == "REDUCE_ANN_FULL_TRAIN"]
     if len(ann) != 1:
         raise ValueError("workload_profile.csv must contain one measured REDUCE_ANN_FULL_TRAIN task")
@@ -57,15 +85,32 @@ def read_profile(path: Path) -> tuple[list[Task], float]:
     if len({row.get("selected_provinces") for row in maps + ann}) != 1:
         raise ValueError("Profile mixes measurements from different province selections")
     if set(ann[0]["selected_provinces"].split("|")) != {row["province_name"] for row in maps}:
-        raise ValueError("Global ANN and MAP tasks must cover the same nine provinces")
-    tasks = [Task(row["province_name"], positive(row, "total_cpu_time_sec"),
-                  positive(row, "output_size_mb"), int(positive(row, "input_rows")))
-             for row in maps]
+        raise ValueError("Global ANN and MAP tasks must cover the same provinces")
+    tasks = [
+        Task(
+            row["province_name"],
+            positive(row, "total_cpu_time_sec"),
+            positive(row, "output_size_mb"),
+            int(positive(row, "input_rows")),
+            positive(row, "wall_time_sec") if row.get("wall_time_sec") else None,
+            positive(row, "allocated_cores") if row.get("allocated_cores") else 4.0,
+        )
+        for row in maps
+    ]
     if any(task.input_rows <= 0 for task in tasks):
         raise ValueError("Every measured MAP task must have input rows")
-    if int(positive(ann[0], "input_rows")) != sum(int(positive(row, "output_rows")) for row in maps):
+    gold_rows = sum(int(positive(row, "output_rows")) for row in maps)
+    ann_rows = int(positive(ann[0], "input_rows"))
+    if ann_rows not in (gold_rows, gold_rows - 24 * len(maps)):
         raise ValueError("ANN training rows differ from the measured MAP Gold output")
-    return tasks, positive(ann[0], "total_cpu_time_sec")
+    ann_wall = positive(ann[0], "wall_time_sec") if ann[0].get("wall_time_sec") else None
+    ann_alloc = positive(ann[0], "allocated_cores") if ann[0].get("allocated_cores") else 4.0
+    return tasks, positive(ann[0], "total_cpu_time_sec"), ann_wall, ann_alloc
+
+
+def read_profile(path: Path) -> tuple[list[Task], float]:
+    tasks, ann_cpu, _, _ = read_profile_with_wall(path)
+    return tasks, ann_cpu
 
 
 def read_storage(path: Path, provinces: set[str], expected_rows: int | None = None) -> dict[tuple[str, str], dict]:
@@ -75,7 +120,7 @@ def read_storage(path: Path, provinces: set[str], expected_rows: int | None = No
                        r.get("engine", "").lower() != "spark" or
                        set(r.get("selected_provinces", "").split("|")) != provinces
                        for r in rows):
-        raise ValueError("storage_benchmark.csv must contain Spark measurements on the same nine provinces")
+        raise ValueError("storage_benchmark.csv must contain Spark measurements on the same provinces")
     query_provinces = {r.get("query_province") for r in rows}
     if len(query_provinces) != 1 or not query_provinces <= provinces:
         raise ValueError("Storage query measurements must target one of the selected provinces")
@@ -94,18 +139,23 @@ def read_storage(path: Path, provinces: set[str], expected_rows: int | None = No
 
 def schedule(tasks: list[Task], cores: float, n_vms: int, scale: int,
               io_seconds: float, input_mb: float,
-              network_mbps: float) -> tuple[float, list[float], float]:
-    # LPT: longest measured CPU demand first, with deterministic province tie-break.
+              network_mbps: float, core_factor: float = 1.0) -> tuple[float, list[float], float]:
+    # LPT: longest execution demand first, with deterministic province tie-break.
     loads = [0.0] * n_vms
-    for task in sorted(tasks, key=lambda t: (-t.cpu_seconds, t.province)):
+    for task in sorted(
+        tasks,
+        key=lambda t: (-effective_task_seconds(t.cpu_seconds, t.wall_seconds, t.allocated_cores, cores, core_factor), t.province),
+    ):
         node = min(range(n_vms), key=lambda i: (loads[i], i))
         # Shared-storage input crosses the network for every VM. Gold output
         # crosses it only when the worker differs from the ANN reducer (VM 0).
         ingress = input_mb * 8.0 / network_mbps
         reducer_transfer = (task.output_mb * scale * 8.0 / network_mbps
                             if node != 0 else 0.0)
-        loads[node] += (task.cpu_seconds * scale / cores + io_seconds + ingress
-                        + reducer_transfer)
+        exec_sec = effective_task_seconds(
+            task.cpu_seconds, task.wall_seconds, task.allocated_cores, cores, core_factor
+        ) * scale
+        loads[node] += exec_sec + io_seconds + ingress + reducer_transfer
     return max(loads), loads, sum(t.cpu_seconds * scale for t in tasks)
 
 
@@ -113,37 +163,46 @@ def run(profile: Path, storage: Path, output: Path, network_mbps: float,
         boot_seconds: float, c2_core_factor: float) -> list[dict]:
     if min(network_mbps, c2_core_factor) <= 0 or boot_seconds < 0:
         raise ValueError("network_mbps and c2_core_factor must be positive; boot_seconds nonnegative")
-    tasks, ann_cpu = read_profile(profile)
+    tasks, ann_cpu, ann_wall, ann_alloc = read_profile_with_wall(profile)
     io = read_storage(storage, {task.province for task in tasks},
                       expected_rows=sum(task.input_rows for task in tasks))
     results = []
     for scale_name, factor in (("1x", 1), ("10x", 10), ("50x", 50)):
         baseline = None
-        for key in ("single", "balanced", "max_parallel"):
-            sku, cores, ram_gb, usd_hour, n_vms = VM[key]
-            fmt = "csv" if key == "single" else "parquet"
+        for key in CONFIG_ORDER:
+            sku, cores, ram_gb, usd_hour, _ = VM[key]
+            n_vms = vm_count_for(key, len(tasks))
+            fmt = "parquet"
             row = io[(scale_name, fmt)]
             query_sec = positive(row, "query_1prov_latency_ms") / 1000.0
             scanned_mb = positive(row, "bytes_scanned_mb")
-            effective_cores = cores * (c2_core_factor if key == "max_parallel" else 1.0)
-            # A CSV query scans the whole file for every province; Parquet uses its
-            # observed partition-pruned query latency. Both are measured at this scale.
-            map_end, loads, map_cpu = schedule(tasks, effective_cores, n_vms, factor,
-                                                query_sec, scanned_mb, network_mbps)
-            ann_seconds = ann_cpu * factor / effective_cores
+            core_factor = c2_core_factor if sku.startswith("c2-") else 1.0
+            map_end, loads, map_cpu = schedule(tasks, cores, n_vms, factor,
+                                               query_sec, scanned_mb, network_mbps,
+                                               core_factor=core_factor)
+            ann_seconds = effective_task_seconds(
+                ann_cpu, ann_wall, ann_alloc, cores, core_factor
+            ) * factor
             makespan = boot_seconds + map_end + ann_seconds
             if baseline is None:
                 baseline = makespan
-            # ANN is a global reduction on the first VM after all maps complete.
-            active = [boot_seconds + load for load in loads]
-            active[0] = makespan
+            # Static clusters bill all VMs until global ANN completes; Elastic
+            # releases worker VMs immediately after their final MAP + transfer.
+            if key in ELASTIC_CONFIGS:
+                active = [boot_seconds + load for load in loads]
+                active[0] = makespan
+            else:
+                active = [makespan] * n_vms
             billed = [max(60.0, math.ceil(seconds)) for seconds in active]
             cost = sum(seconds * usd_hour / 3600.0 for seconds in billed)
-            # Core occupancy excludes I/O, transfer and boot. The c2 factor
-            # changes required core time, while the denominator stays physical.
+            # Cluster vCPU allocation efficiency: measured CPU core-seconds over
+            # total allocated vCPU-seconds across the active VM lifecycle.
             cpu_eff = ((map_cpu + ann_cpu * factor) /
-                       (c2_core_factor if key == "max_parallel" else 1.0) /
+                       core_factor /
                        (sum(active) * cores))
+            basis = ("measured_4vcpu_wall_time"
+                     if ann_wall is not None and all(t.wall_seconds is not None for t in tasks)
+                     else "cpu_seconds_div_cores")
             results.append({
                 "scale": scale_name, "config": key, "config_name": CONFIG_NAMES[key],
                 "region": "asia-southeast1", "vm_type": sku,
@@ -151,13 +210,15 @@ def run(profile: Path, storage: Path, output: Path, network_mbps: float,
                 "price_usd_per_hour": usd_hour, "makespan_sec": round(makespan, 4),
                 "speedup": round(baseline / makespan, 4),
                 "cpu_efficiency_pct": round(100 * cpu_eff, 4),
+                "vcpu_allocation_efficiency_pct": round(100 * cpu_eff, 4),
+                "mi_calibration_basis": basis,
                 "simulated_cost_usd": round(cost, 6),
                 "boot_sec": boot_seconds, "network_mbps": network_mbps,
                 "c2_core_factor": c2_core_factor, "storage_format": fmt,
                 "measured_query_sec_per_province": round(query_sec, 4),
-                 "measured_scanned_mb_per_province": round(scanned_mb, 4),
+                "measured_scanned_mb_per_province": round(scanned_mb, 4),
                 "ann_cpu_seconds_scaled": round(ann_cpu * factor, 4),
-                 "simulation_engine": "analytic estimate",
+                "simulation_engine": "analytic estimate",
             })
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", newline="", encoding="utf-8") as stream:

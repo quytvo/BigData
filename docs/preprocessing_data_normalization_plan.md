@@ -1,3 +1,5 @@
+> **[Archival / Earlier-Iteration Note]** This document was authored during an earlier development iteration (some figures or early I_PM2.5 / 25,512h / 49-feature references may reflect pre-freeze milestones). For the verified **29/11/2026 final metrics (µg/m³, 240,768 Silver rows, Global ANN RMSE = 14.28 µg/m³, and CloudSim Plus 8.5.7 CLO5 results)**, refer to [README.md](../README.md), [docs/experimental_log.md](experimental_log.md), [docs/clo5_cloud_cost_tradeoff.md](clo5_cloud_cost_tradeoff.md), and [docs/ky_thuat_he_thong_giai_thich.md](ky_thuat_he_thong_giai_thich.md).
+
 # Preprocessing và Data Normalization Plan
 
 ## 1. Mục tiêu
@@ -28,8 +30,8 @@ Bộ dữ liệu cuối phải đảm bảo:
 | **Silver — TEDP Province (3 năm)** | [`data_test/cleaned_tedp_province_4y.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/cleaned_tedp_province_4y.csv) | 11 tỉnh × 25.512 giờ = **280.632 dòng × 30 cột** |
 | **Silver — Open-Meteo Province** | [`data_test/weather_openmeteo_province_4y.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/weather_openmeteo_province_4y.csv) | 11 tỉnh × 25.512 giờ = **280.632 dòng × 19 cột** |
 | **Metadata — Trạm thành viên** | [`data_test/province_station_members_4y.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/province_station_members_4y.csv) | **17 dòng × 8 cột** (17 trạm vượt bộ lọc thuộc 11 tỉnh) |
-| **Metadata — Báo cáo độ phủ** | [`data_test/province_coverage_4y.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/province_coverage_4y.csv) | **14 dòng × 12 cột** (Thống kê độ phủ 14 tỉnh ban đầu) |
-| **Serving — Dự báo thời tiết 24h** | [`data_test/du_bao/openmeteo_forecast_next_24h_11provinces.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/du_bao/openmeteo_forecast_next_24h_11provinces.csv) | 11 tỉnh × 25 mốc giờ = **275 dòng × 22 cột** (Trung bình từ 17 trạm) |
+| **Gold — Feature Store Parquet** | [`lakehouse_storage/gold/global_ann_features/`](file:///d:/năm%204/big%20data/Final_Project_Plan/lakehouse_storage/gold/global_ann_features) | **280.104 dòng** (`279.576` mẫu sạch sau `pm25_lag48` × 39 đặc trưng) |
+| **Serving — Dự báo 168h 11 tỉnh** | [`data_test/du_bao/`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/du_bao) | **11 tệp CSV × 168 giờ** (`Direct_MultiHorizon_1_to_168h`, xuất từ Silver Parquet) |
 
 ### Khoảng thời gian đồng bộ chuẩn (Auto-Aligned Window)
 
@@ -72,9 +74,9 @@ Thực hiện qua 2 giai đoạn liên hoàn khi chạy [`code/crawl_data/prepro
    - **Bước 2d (Trung bình theo tỉnh & Trọng tâm tọa độ):** Tại mỗi giờ, giá trị `pm25, pm10, aqi` của tỉnh bằng trung bình cộng (`mean`, bỏ qua `NaN`) của các trạm thành viên có số đo thật tại giờ đó. Tọa độ `(latitude, longitude)` của nút tỉnh là trung bình cộng tọa độ của các trạm thành viên.
    - **Bước 2e (Nội suy lưới giờ cấp tỉnh):** Đưa mỗi tỉnh về lưới chuẩn `25.512` giờ; các giờ không có trạm nào đo được nội suy theo thời gian và gắn cờ `is_inserted = 1`, `pm25_imputed = 1`, đồng thời ghi nhận độ dài khoảng trống vào cột `pm25_gap_hours`.
 
-### 3.3. Gold & Serving — Modeling Features & 24h Real-Time Forecast (`output/global_ann_4y/` & `data_test/du_bao/`)
-* Tạo 49 đặc trưng không gian - thời gian cho mô hình `Spatio-Temporal Global ANN`.
-* Thu thập dự báo thời tiết 24h tới tại tọa độ của đúng 17 trạm thành viên, gộp trung bình về 11 tỉnh (`openmeteo_forecast_next_24h_11provinces.csv`) và xuất dự báo `PM2.5` 24h tới cho từng tỉnh (`ha_noi.csv`, `hcm.csv`...).
+### 3.3. Gold & Serving — 39 Đặc trưng sạch, Met-Diurnal Imputation & Dự báo 1..168h (`output/global_ann_4y/` & `data_test/du_bao/`)
+* Nạp tầng Gold Parquet, lọc đa cộng tuyến còn **39 đặc trưng sạch** (kèm 6 tích phân quỹ đạo thời tiết 24h), áp dụng **Giải pháp 3 (`Met-Diurnal Imputation`)** thay thế `4,955` giờ nối thẳng dài (`> 6h`) bằng mô hình Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Dị thường Láng giềng (fit duy nhất trên 70% Train) và loại `4,455` nhãn nội suy khỏi hàm loss.
+* Xuất trực tiếp dự báo đa tầm nhìn **1 → 168 giờ (`Direct_MultiHorizon_1_to_168h`)** cho cả 11 tỉnh tại `data_test/du_bao/*.csv` bằng `du_bao.py --all-provinces`.
 
 ---
 
@@ -146,53 +148,49 @@ Thực hiện qua 2 giai đoạn liên hoàn khi chạy [`code/crawl_data/prepro
 
 ---
 
-## 6. Kỹ thuật Đặc trưng Không gian - Thời gian (Feature Engineering — Zero Data Leakage)
+## 6. Kỹ thuật Đặc trưng Không gian - Thời gian (Feature Engineering — 39 Đặc trưng sạch, Zero Data Leakage)
 
-Trong [`code/training/train_global_ann.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/train_global_ann.py) và [`code/training/du_bao.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/du_bao.py), mô hình sử dụng **49 đặc trưng đầu vào** để dự báo `y = pm25(t + 24h)` từ thời điểm gốc `t`:
+Trong [`code/training/train_global_ann.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/train_global_ann.py) và [`code/training/du_bao.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/du_bao.py), sau khi lọc bỏ các cột đa cộng tuyến (`VIF = inf`: `pm25_diff_1h`, `dew_point_deficit`, `hour`, `day_of_week`, `wind_direction_10m`), nhóm lịch gây overfit (`dow_sin`, `dow_cos`, `is_weekend`) và One-Hot `station_id_*` (thay bằng `station_embedding` 8 chiều), mô hình sử dụng đúng **39 đặc trưng sạch**:
 
 1. **Nhóm Độ trễ, Trung bình trượt & Biến động Ô nhiễm tại thời điểm `t` (13 đặc trưng):**
-   - 6 độ trễ `PM2.5`: `pm25_lag0, pm25_lag1, pm25_lag3, pm25_lag6, pm25_lag12, pm25_lag24`.
+   - 7 độ trễ `PM2.5`: `pm25_lag0, pm25_lag1, pm25_lag3, pm25_lag6, pm25_lag12, pm25_lag24, pm25_lag48`.
    - 2 trung bình trượt: `pm25_roll6, pm25_roll24`.
-   - 3 biến tốc độ thay đổi & độ lệch chuẩn: `pm25_diff_1h`, `pm25_diff_24h`, `pm25_std24`.
+   - 2 biến động lực 24h: `pm25_diff_24h`, `pm25_std24`.
    - 2 chỉ số đồng hành tại `t`: `pm10_lag0`, `aqi_lag0`.
-2. **Nhóm 8 Biến Khí tượng tại thời điểm mục tiêu `t + 24h` (8 đặc trưng):**
-   - `temperature_2m`, `relative_humidity_2m`, `dew_point_2m`, `surface_pressure`, `precipitation`, `wind_speed_10m`, `wind_direction_10m`, `boundary_layer_height`.
-3. **Nhóm 8 Đặc trưng Nhiệt động lực học & Biến thiên 24h (8 đặc trưng):**
-   - `wind_dir_sin`, `wind_dir_cos` (biểu diễn tuần hoàn hướng gió).
-   - `dew_point_deficit` (`temperature_2m - dew_point_2m`).
-   - `ventilation_coef` (`wind_speed_10m * boundary_layer_height`).
-   - `temp_diff_24h`, `pressure_diff_24h`, `pblh_diff_24h`, `precip_sum_24h`.
-4. **Nhóm Chu kỳ Thời gian & Tọa độ Chuẩn hóa (9 đặc trưng):**
-   - `hour, day_of_week, is_weekend, hour_sin, hour_cos, dow_sin, dow_cos`.
-   - `latitude_norm, longitude_norm` (chuẩn hóa về `[-1, 1]`).
-5. **Nhóm Định danh Nút Tỉnh One-Hot (11 đặc trưng):**
-   - `station_id_ID` cho 11 tỉnh (kết hợp với tầng `station_embedding` 16 chiều và ma trận `Spatial Prior Matrix` dựa trên khoảng cách địa lý Haversine).
+2. **Nhóm 7 Biến Khí tượng tại thời điểm mục tiêu `t + 24h` (7 đặc trưng):**
+   - `temperature_2m`, `relative_humidity_2m`, `dew_point_2m`, `surface_pressure`, `precipitation`, `wind_speed_10m`, `boundary_layer_height`.
+3. **Nhóm 7 Đặc trưng Nhiệt động lực học & Biến thiên 24h (7 đặc trưng):**
+   - `wind_dir_sin`, `wind_dir_cos`, `ventilation_coef` (`wind_speed_10m * boundary_layer_height`), `temp_diff_24h`, `pressure_diff_24h`, `pblh_diff_24h`, `precip_sum_24h`.
+4. **Nhóm 6 Đặc trưng Tích phân Quỹ đạo Thời tiết suốt 24h tới `[t+1 .. t+24]` (6 đặc trưng):**
+   - `blh_mean_24h`, `blh_min_24h`, `wind_mean_24h`, `vent_mean_24h`, `rh_mean_24h`, `rain_hours_24h`.
+5. **Nhóm Chu kỳ Thời gian & Tọa độ Chuẩn hóa (6 đặc trưng):**
+   - `hour_sin`, `hour_cos`, `day_of_year_sin`, `day_of_year_cos`, `latitude_norm`, `longitude_norm` (kết hợp tầng `station_embedding` 8 chiều).
 
 ---
 
 ## 7. Chia tập Train / Validation / Test & Chuẩn hóa (Normalization)
 
 1. **Chia theo trục thời gian (`Chronological Split 70 / 10 / 20`):**
-   - Tổng số mẫu hợp lệ sau khi tạo lag 24h và nhãn `t+24h`: **`279.840` mẫu** (`11 tỉnh × 25.440 mẫu`).
-   - **Tập Train (`70%`):** `195.888` mẫu (kết thúc tại `2025-12-23 23:00:00`).
-   - **Tập Validation (`10%`):** `27.984` mẫu (từ `2025-12-24 00:00:00` đến `2026-04-08 23:00:00`).
-   - **Tập Test (`20%`):** `55.968` mẫu (từ `2026-04-09 00:00:00` đến hết chuỗi).
-2. **Quy tắc Chuẩn hóa (Z-score Scaling):**
-   - Bộ `StandardScaler` (`scaler_mean`, `scaler_scale`) **chỉ được `fit` trên tập Train** của 38 biến liên tục, sau đó áp dụng biến đổi cho Validation, Test và dữ liệu dự báo thời gian thực trong `du_bao.py`.
-   - `scaler_mean` và `scaler_scale` được đóng gói trực tiếp vào bên trong file checkpoint `output/global_ann_4y/best_ann_model.pt` để đảm bảo tính nhất quán tuyệt đối khi suy luận.
+   - Tổng số mẫu hợp lệ sau khi tạo `pm25_lag48` và nhãn `t+24h`: **`279.576` mẫu** (`11 tỉnh × 25.416 giờ`).
+   - **Tập Train (`70.0%`):** `195.701` mẫu (`2023-12-15 00:00:00` → `2025-12-25 06:00:00`, loại `4.455` mẫu nội suy `is_inserted == 1` khỏi loss).
+   - **Tập Validation (`10.0%`):** `27.951` mẫu (`2025-12-25 07:00:00` → `2026-04-10 03:00:00`).
+   - **Tập Test (`20.0%`):** `55.924` mẫu (`2026-04-10 04:00:00` → `2026-11-07 23:00:00`).
+2. **Quy tắc Chuẩn hóa (Z-score Scaling) & Khử nối thẳng không rò rỉ:**
+   - Cả bộ **Met-Diurnal Imputer** (`> 6h` gaps) và `StandardScaler` (`scaler_mean`, `scaler_scale` trên 39 biến liên tục) **chỉ được `fit` trên 70% tập Train**, sau đó đóng gói trực tiếp vào checkpoint `output/global_ann_4y/best_ann_model.pt`.
 
 ---
 
 ## 8. Kết quả Thực nghiệm & Kiểm thử Chất lượng Đã Hoàn thành
 
-1. **Kiểm định đồng bộ dữ liệu Silver:**
-   - `11` tỉnh, mỗi tỉnh đúng `25.512` giờ, cùng tập timestamp, `0` giá trị `NaN` ở các cột bắt buộc (`pm25, pm10, aqi` và 8 biến thời tiết).
-2. **Kết quả huấn luyện `Spatio-Temporal Global ANN` (`output/global_ann_4y/metrics.json`):**
-   - **Validation:** `RMSE = 25.54` (so với Baseline `31.84`), `MAE = 17.84`, `R2 = 0.649`.
-   - **Test:** `RMSE = 17.68` (so với Baseline `21.17`, **cải thiện `+16.50%`**), `MAE = 12.35`, `R2 = 0.586`.
+1. **Kiểm định đồng bộ dữ liệu Lakehouse:**
+   - `Gold Parquet`: `280.104` dòng (`279.576` mẫu sau `pm25_lag48`), `11` tỉnh, `0` giá trị `NaN`.
+   - `Met-Diurnal Imputation`: thay thế `4.955` giờ nối thẳng dài (`> 6h`), phục hồi `pm25_std24` trong gap từ `3.18` → `13.46`.
+2. **Kết quả huấn luyện `Global ANN (Residual MLP + Peak-Weighted Wrapped Huber + Direct Multi-Horizon)` ([`output/global_ann_4y/metrics.json`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/global_ann_4y/metrics.json)):**
+   - **Validation (`+24h`):** `RMSE = 24.12` (so với Baseline `32.10`), `MAE = 17.25`, `R2 = 0.672` (`Best Epoch 11`).
+   - **Test (`+24h`):** `RMSE = 17.14` (so với Baseline `21.04`, **cải thiện `+18.54%`**), `MAE = 12.44`, `R2 = 0.587` (mẫu đo thật: `RMSE = 17.08`, **`+18.71%`**, `R2 = 0.589`).
+   - **Direct Multi-Horizon (`+24h` → `+168h` trên Test):** cải thiện đều từ **`+18.54%`** (Ngày 1: `17.14`) lên **`+31.80%`** (Ngày 7: `20.65` vs Baseline `30.28`).
    - **Số tỉnh vượt Baseline 24h trên tập Test:** **`11/11` tỉnh thành (100%)**.
    - **Tỷ trọng đóng góp theo nhóm đặc trưng (Gradient × Input Saliency):**
-     - Độ trễ & lịch sử ô nhiễm (`pm25_lags_and_pollutants`): **`53.61%`**
-     - Khí tượng & Nhiệt động lực học (`weather_and_thermodynamics`): **`32.26%`**
-     - Chu kỳ thời gian & Tọa độ không gian (`time_and_spatial_coords`): **`12.41%`**
-     - Định danh trạm/tỉnh (`station_id_identity`): **`1.72%`**
+     - Độ trễ & lịch sử ô nhiễm (`pm25_lags_and_pollutants`): **`62.44%`**
+     - Khí tượng & Nhiệt động lực học (`weather_and_thermodynamics`): **`24.73%`**
+     - Chu kỳ thời gian & Tọa độ không gian (`time_and_spatial_coords`): **`12.83%`**

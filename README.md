@@ -1,185 +1,156 @@
-# Dự báo Chất lượng Không khí Việt Nam — PySpark Medallion Lakehouse + Spatio-Temporal Global ANN + CloudSim
+# Lightweight Medallion Lakehouse for Distributed Air Quality & Meteorological Data Processing in Vietnam
 
-> Đồ án môn **Big Data in Cloud Computing**
-
-Hệ thống dữ liệu lớn đầu-cuối (End-to-End Big Data Pipeline): thu thập dữ liệu quan trắc không khí thực tế từ **CEM/TEDP** gần 3 năm, đồng bộ với **8 biến khí tượng Open-Meteo ERA5** tại tọa độ trạm, xử lý phân tán bằng **Apache Spark 3.5.1 (100% Pure Catalyst Window Functions)** trên kiến trúc **Medallion Lakehouse (Bronze - Silver - Gold)** lưu trữ định dạng cột **Parquet nén Snappy** phân vùng theo tỉnh, huấn luyện mạng nơ-ron toàn cục **Spatio-Temporal Global ANN (With Spatial Attention)** dự báo chỉ số bụi mịn PM2.5 (`I_PM2.5`) trước **24 giờ** cho **11 tỉnh/thành phố** (đạt mức cải thiện **+16,50%** so với Baseline, chiến thắng trên cả 11/11 tỉnh), phục vụ luồng dự báo thời gian thực và mô phỏng hiệu năng đa quy mô (`1x`, `10x`, `50x`) kết hợp **CloudSim**.
-
----
-
-## 📚 Danh mục Tài liệu Kỹ thuật (`docs/`)
-
-Toàn bộ tài liệu thiết kế, đặc tả kỹ thuật và báo cáo nghiệm thu của dự án được lưu trữ trong thư mục `docs/`:
-
-| Tài liệu | Nội dung chính |
-| :--- | :--- |
-| [docs/project_overview.md](docs/project_overview.md) | Tổng quan kiến trúc hệ thống, phân tích 5 chữ V của Big Data, Data Contract, cơ chế Spatial Attention và đánh đổi công nghệ |
-| [docs/preprocessing_data_normalization_plan.md](docs/preprocessing_data_normalization_plan.md) | Quy chuẩn kiểm toán dữ liệu 8 bước, cơ chế Auto-align 3 năm, lọc độ phủ 17 trạm / 11 tỉnh, và schema đặc trưng 49 biến |
-| [docs/pipeline_detail.md](docs/pipeline_detail.md) | Đặc tả chi tiết kỹ thuật luồng luân chuyển dữ liệu End-to-End từ Ingestion, Preprocessing, Weather Syncing đến Inference Serving |
-| [docs/pandas_to_pyspark_migration_plan.md](docs/pandas_to_pyspark_migration_plan.md) | Bản đặc tả kiến trúc chuyển đổi từ Pandas sang PySpark 3.5.1 (Pure Catalyst Window, Medallion Parquet, Docker 8GB RAM & Benchmark) |
-| [docs/overview.md](docs/overview.md) | Hướng dẫn tổng quan trực quan, dễ hiểu từ A đến Z về bức tranh tổng thể và vai trò của từng file code |
-| [docs/task_breakdown_schedule.md](docs/task_breakdown_schedule.md) | Bảng phân rã công việc chi tiết cho 4 thành viên, sơ đồ đường găng Critical Path và tiến độ đến ngày 21/11/2026 |
-| [docs/context.md](docs/context.md) | Đề bài gốc môn học, Rubric đánh giá, chính sách sử dụng AI và ghi nhận hiện trạng giải pháp của nhóm |
-| [docs/plan.md](docs/plan.md) | Bản kế hoạch đánh giá và kiểm toán tính đồng bộ của toàn bộ hồ sơ tài liệu dự án |
-| [docs/review_checkpoint_step1.md](docs/review_checkpoint_step1.md) | Báo cáo nghiệm thu Step 1: Hạ tầng Docker (`airquality-spark:3.5.1`) và cấu hình tối ưu `SparkSession` |
-| [docs/review_checkpoint_step2.md](docs/review_checkpoint_step2.md) | Báo cáo nghiệm thu Step 2: Pipeline PySpark Bronze sang Silver (sai số số học so với Pandas `<= 8.53e-14`) |
-| [docs/review_checkpoint_step3.md](docs/review_checkpoint_step3.md) | Báo cáo nghiệm thu Step 3: Trích xuất 49 đặc trưng khí quyển Silver sang Gold bằng Pure Catalyst (sai số `<= 1.31e-7`) |
-| [docs/review_checkpoint_step4.md](docs/review_checkpoint_step4.md) | Báo cáo nghiệm thu Step 4: Tích hợp Parquet Partition Pruning vào Huấn luyện & Dự báo (tăng tốc I/O `15,57 lần`) |
-| [docs/review_checkpoint_step5.md](docs/review_checkpoint_step5.md) | Báo cáo nghiệm thu Step 5: Benchmark đa quy mô `1x`, `10x`, `50x` trong Docker (nén `90,09%`, tăng tốc truy vấn `87,82 lần`) |
+> **Course Project — Big Data on Cloud Computing (`MSIS406.R12.CTTT`, Faculty: CTTT2023, UIT — VNU-HCM)**  
+> **Instructor:** Dr. Phạm Đỗ Kim Chi  
+> **Team:** Vo Hoang Quy (`23521322`) · Do Hoang Bao (`23520094`) · Truong Minh Hieu (`23520497`) · Lam Thi Thuy Duong (`23520347`)  
+> **Verified Freeze Milestone:** `29/11/2026` *(CloudSim GPU T4 sensitivity pricing updated `30/11/2026`)*
 
 ---
 
-## 📊 Quy mô Dữ liệu & Kết quả Thực nghiệm Cốt lõi
+## 1. Project Overview
 
-| Hạng mục | Giá trị thực tế đã triển khai & kiểm chứng |
-| :--- | :--- |
-| **Quy mô thời gian** | Gần 3 năm liên tục (`11/12/2023 00:00:00` đến `07/11/2026 23:00:00`, **25.512 giờ liên tục/tỉnh**) |
-| **Tầng Bronze (Raw CSV)** | **474.286 dòng** thô từ 28 trạm quan trắc trên 14 tỉnh thành (lưu trữ checkpoint theo tháng) |
-| **Tầng Silver (Parquet Snappy)** | **440.012 dòng** sạch cấp trạm (`tedp_station/`) & **280.632 dòng** cấp tỉnh (`tedp_province/`, `weather_province/`) phân vùng theo **11 tỉnh đại diện** (sai số so với Pandas `<= 8.53e-14`) |
-| **Tầng Gold (Parquet Snappy)** | **280.104 mẫu** (tập đầy đủ) / **279.840 mẫu** (tập đối chứng) x **49 đặc trưng vật lý khí quyển** (`global_ann_features/`, sai số so với Pandas `<= 1.31e-7`) |
-| **Hiệu năng Lưu trữ & Truy vấn** | Nén Snappy giảm **90,09%** dung lượng đĩa (`4.339,56 MB` CSV xuống `430,24 MB` Parquet ở mức `50x`); ETL nhanh gấp **4,10 lần** ở mức `50x`; Partition Pruning tăng tốc truy vấn 1 tỉnh gấp **87,82 lần** (`51.363 ms` xuống `584,9 ms`) |
-| **Mô hình Học máy** | **Spatio-Temporal Global ANN** (49 đặc trưng, `Test RMSE = 17,68` vs Baseline `21,17`, cải thiện **+16,50%**, thắng trên cả 11/11 tỉnh) |
-| **Biến mục tiêu** | Chỉ số AQI thành phần của PM2.5 (`I_PM2.5`, thang điểm 0–500 theo QĐ 1459/QĐ-TCMT) dự báo ở chân trời `t + 24h` |
-| **Kiểm thử Tự động (`pytest`)** | **34/34 test cases PASSED (100%)** bên trong Docker container `airquality-spark:3.5.1` (`8GB RAM`, `4 CPUs`) |
+This repository implements an end-to-end distributed data engineering and cloud cost–performance evaluation pipeline for hourly fine particulate matter ($\text{PM}_{2.5}$, in $\mu\text{g/m}^3$) and ERA5 meteorological reanalysis data across **11 representative Vietnamese provinces** (aggregated from 17 national CEM stations with $\ge 80\%$ coverage, `01/01/2024 – 30/06/2026`).
+
+### Core Technical Pillars
+1. **Lightweight Medallion Lakehouse (Bronze – Silver – Gold) on Apache Parquet:**
+   - **Bronze:** Asynchronous CEM ingestion (`asyncio` + per-station watermark + atomic rename; `391,805` rows, `117.57 MB`) and Copernicus CDS ERA5 NetCDF4 spatial slicing via `h5py` streaming (`1.29 GB` archive processed at `249.62 MB` Peak RSS), combined with Open-Meteo Historical Archive (`80%` of Silver weather rows; CDS BLH backfill = `20%`).
+   - **Silver:** 100% Native Spark SQL (`0` Python UDFs), static `StructType` schemas, 3-tier physical outlier flagging, rollback of `6,471` synthetic station medians before provincial aggregation, `BroadcastHashJoin` (`0` Shuffle), `1` sorted Snappy Parquet file per province (`240,768` rows × `34` AQ cols and `19` weather cols), guarded by Spark 3.5 `Observation` API inline auditing and Fail-Fast `assert_dq_gates()`.
+   - **Gold:** Pure Catalyst window feature engineering (`240,240` rows × `70` columns, `58` materialized features, `54.22 MB`, verified against Pandas reference within `< 1e-5`, max abs diff `2.21e-6`), accompanied by sidecar `feature_registry.json` (`gold_v2.0`) and atomic **Stage-then-Swap** incremental rebuilds (`[S-24h, E+48h]`: `3.49×–4.03×` faster, `-90.7%` disk writes, exact parity `atol = 1e-9`).
+2. **Real-Time Stream Processing (`Spark Structured Streaming`):**
+   - File-Stream source with **6-hour Event-Time Watermark**, stateful within-watermark deduplication, 1-hour tumbling windows, durable Checkpointing, and scheduled `trigger(availableNow=True)` (`104.62 rows/s`, `0` post-restart duplicates in `0.331 s`, `~93%` cheaper than a 24/7 VM).
+3. **Multi-Horizon Forecasting (`Global ANN`, `seed = 42`):**
+   - PyArrow *Projection Pushdown* loads strictly `50 / 70` columns (`-28.6%` column I/O), selecting `39` low-collinearity features across `239,976` clean samples (chronological `70 / 10 / 20` split; `48,004` test rows).
+   - Compact `128×2` GELU Residual MLP + `8`-dim Station Embedding + `7` direct daily heads (`+24h..+168h`) trained with Peak-Weighted Asymmetric Huber Loss (`peak_threshold = 50 µg/m³` aligned to QCVN 05:2023/BTNMT).
+   - Ranks **#1 / 6** models (`Test RMSE = 14.28 µg/m³`, `+18.76%` vs. Persistence, `Peak >50 Recall = 62.66%` vs. `55.40%` RF / `54.47%` LightGBM; wins `10 / 11` provinces; Days 1–7 improvement `+18.88% → +32.69%`).
+4. **Cloud Infrastructure Simulation & FinOps (`CloudSim Plus 8.5.7`, CLO5):**
+   - Workload profiled inside a hard-capped `4-vCPU, 8 GB RAM` Docker container (`airquality-spark:3.5.1`) matching GCP `e2-standard-4`; CloudSim Cloudlets calibrated to measured 4-vCPU `wall_time_sec` (avoiding idealized 4-core scaling bias).
+   - Controlled 12-scenario matrix (`1x / 10x / 50x` × `Single / Balanced / Max-Parallel / Elastic`) under official `asia-southeast1` GCP pricing, plus 6 sensitivity analyses (boot latency, cross-zone network, 5× CPU algorithmic speedup, and **accurately priced 10× NVIDIA T4 GPU** at `$0.654/h`) and 14-month multi-tier storage lifecycle.
 
 ---
 
-## 🚀 Quy trình Chạy Pipeline End-to-End
+## 2. Verified Key Metrics (`29/11/2026` Freeze Baseline)
 
-### 1. Chạy Pipeline PySpark Medallion Lakehouse & Benchmark trong Docker (Khuyến nghị)
+| Metric / Track | Verified Result | Source Artifact |
+| :--- | :--- | :--- |
+| **Lakehouse Row Counts (`1x`)** | Silver `240,768` (`11 × 21,888h`) · Gold `240,240 × 70` (`54.22 MB`) · `0` key/float nulls · `0` negatives | [lakehouse_dq_report.txt](output/lakehouse_dq_report.txt) |
+| **Spark vs. Pandas Parity** | `59 / 59` columns PASS (`< 1e-5`); max abs diff = `2.21e-6` (`pm25_std24`); lags/weather `<= 5.46e-12` | [lakehouse_verification_report.txt](output/lakehouse_verification_report.txt) |
+| **Gold Incremental Rebuild** | `3.64–4.21 s` vs. `14.66 s` Full (`3.49×–4.03×` faster · `-90.7%` writes · `atol = 1e-9`) | [gold_rebuild_benchmark.csv](output/cloudsim_benchmark/gold_rebuild_benchmark.csv) |
+| **Structured Streaming** | `104.62 rows/s` (`1,001` rows in `9.57 s`) · drops late `>6h` · `0` duplicates after crash (`0.331 s`) | [streaming_benchmark.csv](output/cloudsim_benchmark/streaming_benchmark.csv) |
+| **Spark Storage (`50x`, `12.04M` rows)** | Parquet `608.24 MB` vs. CSV `4,383.31 MB` (`7.21×` smaller · `-71.7×` I/O scan · **`40.0×`** faster Hanoi query) | [storage_benchmark.csv](output/cloudsim_benchmark/storage_benchmark.csv) |
+| **Forecasting (`+24h`, `48,004` test)** | Global ANN `#1/6`: `RMSE = 14.28 µg/m³` (`+18.76%`) · `Peak >50 Recall = 62.66%` · `10/11` provinces | [baseline_comparison.csv](output/global_ann_4y/baseline_comparison.csv) |
+| **Multi-Horizon (Days 1–7)** | Day 1 `14.26 (+18.88%)` → Day 5 `16.50 (+32.69%)` → Day 7 `16.75 (+29.84%)` · `168h` traj. `15.56 (+25.82%)` | [metrics.json](output/global_ann_4y/metrics.json) |
+| **CloudSim CLO5 (`50x`, Uniform CPU)** | `Elastic (3 → 1)`: `93.04%` vCPU eff., `2.67×` faster Gold ETL (`10.0 min`), `-64.3%` vs. Balanced, `-90.0%` vs. 11 VMs (`$0.6512/run`) | [cost_comparison.csv](output/cloudsim_benchmark/cost_comparison.csv) |
+| **CloudSim GPU T4 (`50x`, Priced)** | `1× n1-standard-4+T4 ($0.654/h) + 2× CPU ($0.1472/h)`: Elastic **`1.493×` faster** AND **`-25.0%` cheaper** than Single GPU (`$0.4117` vs. `$0.5490`) | [sensitivity_analysis.csv](output/cloudsim_benchmark/sensitivity_analysis.csv) |
+| **14-Month Multi-Tier Storage** | Hot Standard + Bronze Nearline (M1) → Cold Archive (M2–14): `$0.08` (`1x`), `$0.80` (`10x`), **`$4.02`** (`50x`) | [storage_lifecycle.csv](output/cloudsim_benchmark/storage_lifecycle.csv) |
 
+---
+
+## 3. Reproducibility Guide (End-to-End Execution)
+
+### Prerequisites
+- **Recommended (Reproducible Container):** Docker Desktop (`>= 4 vCPUs`, `>= 8 GB RAM`)
+- **Optional (Local Python):** Python `3.11+`, Java `17+` (for PySpark), install via `pip install -r requirements.txt`
+
+### Step 1 — Build the Isolated Spark + ML Docker Container (`4 vCPU / 8 GB RAM`)
 ```powershell
-# 1. Build Docker Image Apache Spark 3.5.1 (chỉ cần chạy lần đầu)
-docker build -f code/lakehouse/Dockerfile.spark -t airquality-spark:3.5.1 .
+docker build -f Dockerfile.spark -t airquality-spark:3.5.1 .
+```
+*(Both `Dockerfile.spark` and `code/lakehouse/Dockerfile.spark` are synchronized.)*
 
-# 2. Chạy toàn trình Pipeline Lakehouse (Bronze -> Silver -> Gold) + Tự động đối chứng sai số với Pandas
-docker run --rm -m 8g --cpus 4 -p 4040:4040 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 code/lakehouse/build_lakehouse_spark.py
+### Step 2 — Run the PySpark Medallion Lakehouse Pipeline (Bronze → Silver → Gold + Inline DQ + Data Diff)
+```powershell
+docker run --rm -m 8g --cpus 4 -p 4040:4040 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 code/lakehouse/build_lakehouse_spark.py
+```
+To keep Spark Web UI alive at `http://localhost:4040` for DAG / `BroadcastHashJoin` inspection, append `--keep-ui 300`.
 
-# (Tuỳ chọn) Giữ Spark Web UI tại http://localhost:4040 trong 300 giây để quan sát và chụp ảnh DAG
-docker run --rm -m 8g --cpus 4 -p 4040:4040 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 code/lakehouse/build_lakehouse_spark.py --keep-ui 300
+### Step 3 — Run Structured Streaming & Multi-Scale Storage Benchmarks (`1x / 10x / 50x`)
+```powershell
+# Watermarked Structured Streaming validation (6h Watermark, availableNow=True)
+docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 code/lakehouse/spark_streaming_ingest.py
 
-# 3. Chạy Benchmark đa quy mô (1x, 10x, 50x) giữa Pandas CSV và Spark Parquet
-docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 code/lakehouse/benchmark_spark_vs_pandas.py
+# Controlled Spark CSV vs. Spark Parquet storage benchmark (outputs storage_benchmark.csv)
+docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 code/simulation/measure_storage.py
 
-# 4. Chạy bộ 34 bài kiểm thử độc lập toàn trình (Steps 1 -> 5)
-docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 -m pytest tests/test_step1_docker_spark.py tests/test_step2_bronze_silver.py tests/test_step3_silver_gold.py tests/test_step4_model_integration.py tests/test_step5_benchmark_docker.py -v
+# Pandas CSV vs. Spark Parquet benchmark (outputs spark_storage_benchmark.csv)
+docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 code/lakehouse/benchmark_spark_vs_pandas.py
 ```
 
-### 2. Chạy Thu thập Dữ liệu, Huấn luyện, Dự báo 24h & Profiling trên Máy Local
-
+### Step 4 — Train Global ANN & Benchmark Six Forecasting Models (`seed = 42`)
 ```powershell
-# 1. Kích hoạt môi trường ảo Python
-.venv\Scripts\activate
+python code/training/train_global_ann.py --seed 42
+python code/training/benchmark_baselines.py
+```
 
-# 2. Thu thập dữ liệu chất lượng không khí mới nhất từ CEM/TEDP (Bronze)
-python code/crawl_data/test2.py
+### Step 5 — Run Workload Profiling, CloudSim Plus 8.5.7 & CLO5 Cost Analysis
+```powershell
+# 1. Profile 11 MAP tasks + Global ANN training inside 4-vCPU Docker
+docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 work_load.py
 
-# 3. Cào dự báo thời tiết 24h tới của 17 trạm thành viên và gộp cấp tỉnh
-python code/crawl_data/fetch_forecast_24h.py
-
-# 4. Chạy suy luận dự báo PM2.5 24h tới cho từng tỉnh (tự động đọc Silver Parquet qua Partition Pruning, tăng tốc 15,57 lần; tự động fallback về CSV nếu thiếu Parquet)
-python code/training/du_bao.py --province "Hà Nội"
-python code/training/du_bao.py --province "HCM"
-python code/training/du_bao.py --province "Đà Nẵng"
-
-# 5. Huấn luyện mô hình Spatio-Temporal Global ANN (tự động đọc 49 đặc trưng từ Gold Parquet)
-python code/training/train_global_ann.py
-
-# 6. Chạy CloudSim sau khi đo workload và storage theo docs/cloudsim_benchmark.md
+# 2. Execute CloudSim Plus 8.5.7 (Java 25 + Maven container, 12 controlled scenarios)
 python code/simulation/run_cloudsim_benchmark.py
+
+# 3. Compute CLO5 cost comparison, 14-month storage lifecycle & sensitivity analysis (incl. priced GPU T4)
+python code/simulation/analyze_cloud_costs.py
 ```
 
-Lệnh cuối chạy CloudSim Plus Java 8.5.7 trong Docker, xuất dấu vết Cloudlet và
-kết quả 9 kịch bản. Xem [hướng dẫn benchmark](docs/cloudsim_benchmark.md) để
-biết cách chạy đo dữ liệu bằng Docker và các giả định mô phỏng.
-
-Để tổng hợp chi phí compute, truyền dữ liệu và lưu trữ theo vòng đời Bronze,
-Silver, Gold, chạy `python code/simulation/analyze_cloud_costs.py` rồi xem
-[phân tích đánh đổi CLO5](docs/clo5_cloud_cost_tradeoff.md).
+### Step 6 — Run Automated QA Verification (`pytest`)
+```powershell
+# Run all 18 root test suites (Bronze, Silver, Gold, Streaming, ML Integration, Benchmarks, CloudSim)
+python -m pytest tests/ --ignore=tests/e2e_era5 -v
+```
+Execution proof is saved in [output/pytest_execution_log.txt](output/pytest_execution_log.txt).
 
 ---
 
-## 🔗 Cấu trúc Thư mục Dự án
+## 4. Authoritative Documentation (`docs/`)
+
+| Document | Purpose |
+| :--- | :--- |
+| [docs/experimental_log.md](docs/experimental_log.md) | Verified `29/11/2026` experimental metrics across Lakehouse, 6-model ML, Multi-Horizon, Storage, and CloudSim |
+| [docs/clo5_cloud_cost_tradeoff.md](docs/clo5_cloud_cost_tradeoff.md) | CLO5 cloud cost–performance trade-offs, Amdahl's Law analysis, FinOps governance, and GPU T4 sensitivity |
+| [docs/cloudsim_benchmark.md](docs/cloudsim_benchmark.md) | CloudSim Plus 8.5.7 calibration methodology, VM specifications, and billing assumptions |
+| [docs/ky_thuat_he_thong_giai_thich.md](docs/ky_thuat_he_thong_giai_thich.md) | Conceptual academic guide explaining all 30 core techniques used in the project (Vietnamese, non-code prose) |
+| [docs/context.md](docs/context.md) | Original course project specification and deliverables checklist |
+
+*(Other early-iteration planning files under `docs/` carry archival headers pointing to the synchronized `29/11/2026` documents above.)*
+
+---
+
+## 5. Repository Layout
 
 ```text
 Final_Project_Plan/
-├── code/                                      # Toàn bộ mã nguồn hệ thống
-│   ├── lakehouse/                             # Pipeline PySpark 3.5.1 Medallion Lakehouse & Benchmark
-│   │   ├── Dockerfile.spark                   # Đóng gói môi trường Spark 3.5.1 + PyArrow + PyTorch CPU
-│   │   ├── spark_session.py                   # Khởi tạo SparkSession (5GB Driver, AQE, Arrow, Event Logs, Static Schemas)
-│   │   ├── spark_preprocess_tedp.py           # Bronze -> Silver cấp trạm (lọc QCVN, nội suy Window limit=3, trung vị trạm)
-│   │   ├── spark_sync_province.py             # Silver trạm -> Silver cấp tỉnh (lưới 25.512h x 11 tỉnh, nội suy 2 chiều)
-│   │   ├── spark_feature_engineering.py       # Silver -> Gold (trích xuất 49 đặc trưng khí quyển bằng Pure Catalyst Window)
-│   │   ├── build_lakehouse_spark.py           # Điều phối liên hoàn Bronze -> Silver -> Gold + Data Diff tự động (< 1e-5)
-│   │   └── benchmark_spark_vs_pandas.py       # Benchmark đa quy mô 1x, 10x, 50x (Storage, ETL Runtime, Partition Pruning)
-│   │
-│   ├── crawl_data/                            # Thu thập dữ liệu & Baseline Pandas đối chứng
-│   │   ├── test2.py                           # Cào dữ liệu theo chunk tháng từ API TEDP
-│   │   ├── preprocess_tedp.py                 # Bản đối chứng Pandas tiền xử lý cấp trạm
-│   │   ├── sync_tedp_province.py              # Bản đối chứng Pandas gom cụm 17 trạm thành 11 tỉnh
-│   │   ├── fetch_openmeteo_weather.py         # Lấy 8 biến khí tượng lịch sử ERA5 từ Open-Meteo
-│   │   └── fetch_forecast_24h.py              # Cào dự báo khí tượng 24h tới cho 17 trạm thành viên
-│   │
-│   ├── training/                              # Huấn luyện mô hình và suy luận dự báo (tích hợp Parquet + CSV Fallback)
-│   │   ├── common.py                          # Nạp dữ liệu thông minh (Parquet Partition Pruning + Zero-Downtime CSV Fallback)
-│   │   ├── train_global_ann.py                # Huấn luyện mạng nơ-ron Spatio-Temporal Global ANN (đọc trực tiếp Gold Parquet)
-│   │   └── du_bao.py                          # Pipeline suy luận dự báo 24h tới cho từng tỉnh (đọc Silver Parquet)
-│   │
-│   └── simulation/                            # Mô phỏng hạ tầng điện toán đám mây CloudSim
-│       └── profile_workload.py                # Đo tải CPU, tính kích thước Input/Output và Cloudlet MI (11 Map + 1 Reduce)
-│
-├── lakehouse_storage/                         # Kho lưu trữ dữ liệu theo kiến trúc Medallion (Parquet nén Snappy)
-│   ├── bronze/                                # Tầng dữ liệu thô ban đầu (Raw Storage)
-│   │   ├── tedp_raw_monthly/                  # Checkpoint dữ liệu thô từng tháng
-│   │   ├── tedp_aqi_pm25_hourly.csv           # Bảng thô tổng hợp 474.286 dòng từ 28 trạm
-│   │   ├── cleaned_tedp.csv                   # Dữ liệu cấp trạm đối chứng (478.926 dòng)
-│   │   ├── era5_cds_blh/                      # Dữ liệu vệ tinh NetCDF chiều cao tầng biên
-│   │   └── tedp_stations.csv                  # Metadata danh mục trạm quan trắc
-│   ├── silver/                                # Tầng dữ liệu sạch chuẩn hóa Parquet Snappy phân vùng theo province_name
-│   │   ├── tedp_station/                      # Dữ liệu sạch cấp trạm (440.012 dòng, 11 phân vùng tỉnh)
-│   │   ├── tedp_province/                     # Dữ liệu sạch cấp tỉnh (280.632 dòng = 11 tỉnh x 25.512 giờ)
-│   │   └── weather_province/                  # Dữ liệu khí tượng ERA5 cấp tỉnh (280.632 dòng, 11 phân vùng tỉnh)
-│   └── gold/                                  # Tầng đặc trưng phục vụ trực tiếp cho huấn luyện Global ANN
-│       └── global_ann_features/               # Bảng 49 đặc trưng + nhãn mục tiêu y (Parquet phân vùng theo 11 tỉnh)
-│
-├── data_test/                                 # Tập dữ liệu CSV chuẩn hóa (Dùng làm đối chứng Ground-Truth & Fallback)
-│   ├── cleaned_tedp_province_4y.csv           # Bảng sạch 11 tỉnh ~3 năm (280.632 dòng x 30 cột)
-│   ├── weather_openmeteo_province_4y.csv      # 8 biến khí tượng tương ứng (280.632 dòng x 19 cột)
-│   ├── province_station_members_4y.csv        # Danh sách 17 trạm thành viên thuộc 11 tỉnh
-│   ├── province_coverage_4y.csv               # Báo cáo tỷ lệ độ phủ đo thật của các tỉnh
-│   └── du_bao/                                # Dữ liệu dự báo thời gian thực 24h tới
-│       ├── openmeteo_forecast_next_24h_11provinces.csv # Dự báo thời tiết 24h tới của 11 tỉnh
-│       ├── ha_noi.csv                         # Kết quả dự báo PM2.5 chi tiết 24h tới của Hà Nội
-│       └── hcm.csv                            # Kết quả dự báo PM2.5 chi tiết 24h tới của TP.HCM
-│
-├── output/                                    # Nơi xuất kết quả thực nghiệm, log Spark và báo cáo kiểm định
-│   ├── global_ann_4y/                         # Mô hình Spatio-Temporal Global ANN tốt nhất
-│   │   ├── best_ann_model.pt                  # Trọng số mô hình nơ-ron đã tối ưu (506 KB)
-│   │   ├── metrics.json                       # Hồ sơ chi tiết siêu tham số và chỉ số đánh giá
-│   │   ├── predictions.csv                    # Bảng kết quả dự báo trên tập Test (12,4 MB)
-│   │   └── feature_importance_pct.csv         # Tỷ trọng đóng góp của 49 đặc trưng
-│   ├── province_models_4y/                    # Kết quả đối sánh các mô hình cơ sở theo từng tỉnh
-│   ├── cloudsim_benchmark/                    # Kết quả đo tải CloudSim và Benchmark đa quy mô Spark vs. Pandas
-│   │   ├── workload_profile.csv               # Hồ sơ tải tính toán 11 tỉnh và Global ANN (Cloudlet MI)
-│   │   └── spark_storage_benchmark.csv        # Bảng đo kiểm thực nghiệm 1x, 10x, 50x (Pandas CSV vs. Spark Parquet)
-│   ├── spark_event_logs/                      # Nhật ký thực thi DAG/Stage của Apache Spark phục vụ History Server
-│   └── lakehouse_verification_report.txt      # Báo cáo đối chứng sai số số học tự động giữa Spark và Pandas
-│
-├── tests/                                     # Bộ kiểm thử tự động độc lập toàn trình (Pytest)
-│   ├── conftest.py                            # Cấu hình fixtures và hằng số kiểm định
-│   ├── test_step1_docker_spark.py             # Kiểm thử Step 1: Docker & cấu hình SparkSession (9 tests)
-│   ├── test_step2_bronze_silver.py            # Kiểm thử Step 2: Bronze -> Silver & sai số < 1e-5 (7 tests)
-│   ├── test_step3_silver_gold.py              # Kiểm thử Step 3: Silver -> Gold 49 đặc trưng (7 tests)
-│   ├── test_step4_model_integration.py        # Kiểm thử Step 4: Partition Pruning & CSV Fallback (5 tests)
-│   └── test_step5_benchmark_docker.py         # Kiểm thử Step 5: Multi-Scale Benchmark & Event Logs (6 tests)
-│
-├── b_quy_t_c_chuy_n_i_pandas_sang_pyspark.md  # Bộ 7 quy tắc vàng chuyển đổi Pandas sang PySpark
-└── docs/                                      # Tài liệu kỹ thuật và báo cáo nghiệm thu chi tiết (xem danh mục trên)
+├── Dockerfile.spark                          # Unified Apache Spark 3.5.1 + PyArrow + PyTorch CPU + LightGBM + h5py image
+├── requirements.txt                          # Local Python dependencies (non-Docker runs)
+├── work_load.py                              # 4-vCPU Docker workload profiler (11 MAP + Global ANN REDUCE)
+├── code/
+│   ├── crawl_data/                           # Bronze ingestion (CEM asyncio, Open-Meteo Archive, CDS ERA5 h5py streaming)
+│   ├── lakehouse/                            # Pure Catalyst PySpark Bronze -> Silver -> Gold, Incremental, Streaming, Benchmarks
+│   ├── training/                             # Global ANN (direct 1..168h), 6-model benchmark, Parquet partition loader
+│   └── simulation/                           # CloudSim Plus 8.5.7 Java simulator, storage measurer, CLO5 & FinOps analyzer
+├── lakehouse_storage/
+│   ├── bronze/                               # Raw CEM monthly CSVs & watermarks (1.29 GB ERA5 .nc excluded from Git via .gitignore)
+│   ├── silver/                               # Snappy Parquet (tedp_station, tedp_province, weather_province; 1 sorted file/province)
+│   └── gold/                                 # Feature store (global_ann_features, 70 cols) + feature_registry.json
+├── output/
+│   ├── global_ann_4y/                        # Trained Global ANN weights, metrics.json, baseline_comparison.csv
+│   ├── cloudsim_benchmark/                   # Measured profiles, storage_benchmark.csv, cost_comparison.csv, sensitivity_analysis.csv
+│   ├── lakehouse_dq_report.txt               # Inline Spark Observation API DQ audit log (0 nulls, 0 negatives)
+│   ├── lakehouse_verification_report.txt     # Spark vs. Pandas 59-column Data Diff log (max diff 2.21e-6)
+│   └── pytest_execution_log.txt              # Verified automated pytest execution log
+├── tests/                                    # 18 root pytest suites + e2e_era5 regression harness
+└── docs/                                     # Synchronized experimental logs, CLO5 analysis & technique guide
 ```
 
 ---
 
-## 🔗 Nguồn dữ liệu tham chiếu
-
-- **CEM / TEDP** — Cổng thông tin quan trắc môi trường quốc gia (Cục Kiểm soát ô nhiễm môi trường): https://tedp.vn
-- **Open-Meteo** — Historical Weather & Forecast API: https://open-meteo.com
-- **Copernicus Climate Data Store (CDS)** — ERA5 Hourly Boundary Layer Height: https://cds.climate.copernicus.eu
+## 6. Data Sources & Licensing
+- **CEM / TEDP (Vietnam Pollution Control Department):** National Environmental Monitoring Portal — https://cem.gov.vn/
+- **Open-Meteo Historical Weather API (ERA5 Reanalysis):** https://open-meteo.com/en/docs/historical-weather-api
+- **Copernicus Climate Data Store (CDS) — ERA5 Single Levels (`boundary_layer_height`):** https://cds.climate.copernicus.eu/
+- **National Standard Reference:** QCVN 05:2023/BTNMT (24h $\text{PM}_{2.5} \le 50\,\mu\text{g/m}^3$), MONRE Vietnam.
