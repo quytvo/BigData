@@ -1,0 +1,5 @@
+split,total_samples,origin_is_inserted_cnt,origin_is_inserted_pct,target_is_inserted_cnt,target_is_inserted_pct
+train,167983,2699,1.607,2677,1.594
+val,23997,700,2.917,722,3.009
+test,47996,1031,2.148,1008,2.1
+all,239976,4430,1.846,4407,1.836

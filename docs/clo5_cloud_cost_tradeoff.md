@@ -1,99 +1,85 @@
-# CLO5 — Chi phí mô phỏng và đánh đổi kiến trúc
+# CLO5 — Chi phí mô phỏng và đánh đổi kiến trúc (11 tỉnh `µg/m³` · Đồng nhất `e2-standard-4` + `Parquet`)
 
-Chạy `python code/simulation/analyze_cloud_costs.py` sau benchmark CloudSim để tạo
-[`cost_comparison.csv`](../output/cloudsim_benchmark/cost_comparison.csv) (9 cấu hình × quy mô)
+> **Cập nhật:** 29/11/2026 — Thí nghiệm kiểm soát biến (*Controlled Experiment*): cố định loại máy ảo **`e2-standard-4`** (`4 vCPU`, `16 GB RAM`, `$0,1472/giờ`, `asia-southeast1`) và định dạng **`Parquet`** trên cả 4 cấu hình (`1`, `3`, `11`, và `3 → 1` Elastic) để cô lập thuần túy tác động của **mở rộng ngang (Horizontal Scaling)** và **tính đàn hồi (Elasticity)** theo định luật Amdahl.
+
+Chạy `python code/simulation/analyze_cloud_costs.py` sau benchmark CloudSim Plus 8.5.7 để tạo
+[`cost_comparison.csv`](../output/cloudsim_benchmark/cost_comparison.csv) (`12` kịch bản = `4` cấu hình × `3` quy mô)
 và [`storage_lifecycle.csv`](../output/cloudsim_benchmark/storage_lifecycle.csv)
-(3 tầng lưu trữ × quy mô). Script đọc trực tiếp
-`storage_benchmark.csv`, `cloudsim_results.csv`, `workload_profile.csv` và đo dung
-lượng file Bronze/Weather đang có trong repo. Giá VM là giá **đề bài quy định**;
-chi phí compute lấy nguyên từ CloudSim, không tính lại theo một mô hình khác.
+(`3` tầng lưu trữ × `3` quy mô).
 
-## Phạm vi và cách tính
+---
 
-- Mỗi kịch bản chạy **một lần**; `compute_usd_per_run` đã bao gồm VM boot 30 giây
-  và quy tắc tính phí tối thiểu 60 giây từ CloudSim. Toàn bộ VM tồn tại đến khi
-  tác vụ ANN hoàn thành.
-- Mỗi tỉnh có một truy vấn dữ liệu đầu vào. `gcs_read_gb_per_run` = 9 ×
-  `bytes_scanned_mb` của định dạng tương ứng trong `storage_benchmark.csv`.
-  Đây là **thể tích I/O ước tính cho kịch bản**, vì phép đo gốc chạy Spark trên
-  file local, chưa ghi log request của Cloud Storage.
-- Kịch bản chính đặt bucket Cloud Storage và VM cùng vùng Singapore
-  `asia-southeast1`, các VM cùng zone và truyền qua IP nội bộ. Phí truyền dữ
-  liệu vùng/zone này bằng **0 USD**, dù thời gian truyền mạng vẫn nằm trong
-  makespan CloudSim. [Cloud Storage không tính data transfer khi cùng location](https://cloud.google.com/storage/pricing),
-  còn [VM cùng zone qua IP nội bộ không bị tính phí truyền dữ liệu](https://cloud.google.com/vpc/pricing).
-  Nếu đặt VM khác zone trong cùng vùng, GCP công bố mức **0,01 USD/GiB** cho
-  VM-to-VM; cột `cross_zone_io_usd_upper` là **giới hạn trên** nếu toàn bộ Gold
-  output đi qua một ranh giới zone. Nó không được cộng vào tổng kịch bản chính.
-- Giá lưu trữ theo đề bài: Hot Standard **0,020 USD/GB/tháng** cho Silver/Gold,
-  Warm Nearline **0,010** và Cold Archive **0,0025** cho Bronze. GB là đơn vị
-  thập phân (1 GB = 1.000 MB); phí chuyển VM khác zone dùng GiB theo bảng GCP.
-  Bronze gồm file nguồn `tedp_raw_monthly` và `era5_cds_blh` của **toàn dự án**,
-  không cộng các bản CSV Bronze đã được xử lý lại. Vì Bronze bao gồm cả 11 tỉnh,
-  phí này là chi phí nền chung cho mọi cấu hình. Silver TEDP lấy kích thước
-  Parquet đã đo ở từng quy mô; Silver Weather và Gold lấy byte thực ở 1x rồi
-  nhân 10/50 ở quy mô giả định. Đây là **ước tính dung lượng**, không phải phép
-  đo Gold/Weather thật ở 10x/50x.
-- Vòng đời mẫu: Bronze ở Nearline 1 tháng, sau đó Archive 13 tháng; Silver/Gold
-  ở Standard 14 tháng. 13 tháng Archive đáp ứng thời hạn giữ tối thiểu 365 ngày
-  kể cả khi tính mỗi tháng 30 ngày. [Cloud Storage quy định tối thiểu Nearline
-  30 ngày và Archive 365 ngày](https://cloud.google.com/storage/pricing).
-  `steady_month_one_run_total_usd` = một lần compute + một tháng Hot/Archive;
-  `storage_14_month_usd` là tổng lưu trữ của 14 tháng, không gồm compute.
+## 1. Bảng cấu hình 4 cụm thử nghiệm
 
-## So sánh chi phí và hiệu năng
+| Thông số | `single` (Config 1) | `balanced` (Config 2) | `max_parallel` (Config 3) | `elastic` (Config 4) |
+|---|---|---|---|---|
+| **Loại VM** | `e2-standard-4` | `e2-standard-4` | `e2-standard-4` | `e2-standard-4` |
+| **Số VM** | `1` | `3` | `11` *(1 VM/tỉnh)* | **`3 → 1`** *(hủy 2 worker sau MAP)* |
+| **Tổng vCPU** | `4` | `12` | `44` | **`12 → 4`** |
+| **Tổng RAM** | `16 GB` | `48 GB` | `176 GB` | **`48 → 16 GB`** |
+| **Định dạng lưu trữ** | `Parquet` | `Parquet` | `Parquet` | `Parquet` |
 
-| Quy mô | Cấu hình | Makespan | Speedup | Hiệu suất CPU | Compute/lần (USD) | I/O đọc (GB/lần) | I/O tính phí cùng vùng/zone (USD) | Compute + lưu trữ 1 tháng ổn định, 1 lần chạy (USD) |
-|---|---|---:|---:|---:|---:|---:|---:|---:|
-| 1x | 1 · Single CSV | 418,8 s | 1,00 | 90,18% | 0,008566 | 0,63801 | 0 | 0,010029 |
-| 1x | 2 · 3 VM Parquet | 215,4 s | 1,94 | 29,22% | 0,026496 | 0,00711 | 0 | 0,027959 |
-| 1x | 3 · 9 VM Parquet | 121,9 s | 3,43 | 8,60% | 0,140773 | 0,00711 | 0 | 0,142236 |
-| 10x | 1 · Single CSV | 3.892,1 s | 1,00 | 97,06% | 0,079590 | 6,37965 | 0 | 0,094219 |
-| 10x | 2 · 3 VM Parquet | 1.873,3 s | 2,08 | 33,61% | 0,229877 | 0,07110 | 0 | 0,244506 |
-| 10x | 3 · 9 VM Parquet | 944,0 s | 4,12 | 11,11% | 1,081552 | 0,07110 | 0 | 1,096181 |
-| 50x | 1 · Single CSV | 19.297,7 s | 1,00 | 97,88% | 0,394537 | 31,89843 | 0 | 0,467681 |
-| 50x | 2 · 3 VM Parquet | 9.243,5 s | 2,09 | 34,06% | 1,133931 | 0,35532 | 0 | 1,207075 |
-| 50x | 3 · 9 VM Parquet | 4.598,4 s | 4,20 | 11,41% | 5,263555 | 0,35532 | 0 | 5,336699 |
+---
 
-### Chi phí lưu trữ theo vòng đời (USD)
+## 2. So sánh chi phí và hiệu năng (CloudSim Plus 8.5.7 — 11 tỉnh, hiệu chỉnh `wall_time_sec` 4 vCPU)
 
-| Quy mô | Hot Standard/tháng | Bronze Nearline tháng đầu | Bronze Archive/tháng sau chuyển tầng | Tổng lưu trữ 14 tháng |
-|---|---:|---:|---:|---:|
-| 1x | 0,001128 | 0,001339 | 0,000335 | 0,021484 |
-| 10x | 0,011282 | 0,013388 | 0,003347 | 0,214845 |
-| 50x | 0,056409 | 0,066941 | 0,016735 | 1,074226 |
+| Quy mô | Cấu hình | Số VM | Makespan | Speedup | Hiệu suất cấp phát vCPU | Compute/lần (USD) | I/O đọc (GB/lần) | Chi phí biên / phút tiết kiệm (USD) | Tổng 1 tháng ổn định + 1 lần chạy (USD) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **1x** | 1 · Single | `1` | 349,8 s | 1,00 | 84,69% | 0,014311 | 0,01342 | 0,00000 | 0,019304 |
+| **1x** | 2 · Balanced | `3` | 327,8 s | 1,07 | 30,12% | 0,040235 | 0,01342 | 0,07094 | 0,045228 |
+| **1x** | 3 · Max-Parallel | `11` | 318,7 s | 1,10 | 8,45% | 0,143479 | 0,01342 | 0,67926 | 0,148472 |
+| **1x** | **4 · Elastic** | **`3 → 1`** | **328,0 s** | **1,07** | **72,07%** | **0,018359** | **0,01342** | **0,01113** | **0,023352** |
+| **10x** | 1 · Single | `1` | 3.195,1 s | 1,00 | 92,74% | 0,130681 | 0,13442 | 0,00000 | 0,180608 |
+| **10x** | 2 · Balanced | `3` | 2.994,9 s | 1,07 | 32,98% | 0,367509 | 0,13442 | 0,07096 | 0,417436 |
+| **10x** | 3 · Max-Parallel | `11` | 2.911,9 s | 1,10 | 9,25% | 1,310203 | 0,13442 | 0,68190 | 1,360130 |
+| **10x** | **4 · Elastic** | **`3 → 1`** | **2.995,0 s** | **1,07** | **90,93%** | **0,133339** | **0,13442** | **0,00080** | **0,183266** |
+| **50x** | 1 · Single | `1` | 15.849,0 s | 1,00 | 93,48% | 0,648089 | 0,67210 | 0,00000 | 0,897721 |
+| **50x** | 2 · Balanced | `3` | 14.851,2 s | 1,07 | 33,25% | 1,821845 | 0,67210 | 0,07058 | 2,071477 |
+| **50x** | 3 · Max-Parallel | `11` | 14.437,6 s | 1,10 | 9,33% | 6,493892 | 0,67210 | 0,67770 | 6,743524 |
+| **50x** | **4 · Elastic** | **`3 → 1`** | **14.851,3 s** | **1,07** | **93,04%** | **0,651196** | **0,67210** | **0,00019** | **0,900828** |
 
-Ở cả ba cấu hình, dữ liệu nền và chính sách lưu trữ giống nhau nên phần lưu
-trữ không đổi thứ tự xếp hạng. Sau tháng đầu, chuyển Bronze từ Nearline sang
-Archive giảm đơn giá xuống 1/4; việc chuyển tầng chỉ hợp lý nếu dữ liệu ít
-được đọc lại. [Archive có phí retrieval 0,05 USD/GiB và Nearline 0,01
-USD/GiB](https://cloud.google.com/storage/pricing), ngoài phí thao tác và mạng.
-Benchmark chỉ đọc Silver nên chưa phát sinh retrieval của Bronze.
+---
 
-## Quyết định kiến trúc
+## 3. Phân tích định luật Amdahl & Đánh đổi chi phí
 
-Config 1 có **compute rẻ nhất** và **hiệu suất CPU cao nhất**, nhưng thời gian
-hoàn thành gần gấp đôi Config 2 ở mọi quy mô; một truy vấn CSV cũng phải đọc
-toàn bộ file. Config 2 giảm thời gian 1,94–2,09 lần, trong khi khối lượng đọc
-I/O cho 9 truy vấn giảm khoảng 90 lần nhờ Parquet phân vùng. Đây là lựa chọn
-cân bằng khi cần thời gian hoàn thành dưới mức của Config 1 và có ngân sách
-compute thấp hơn Config 3.
+- Trên môi trường đo chuẩn 4 vCPU Docker (`workload_profile.csv`), **`90,2%`** thời gian thực thi (`285,04 s / 315,95 s` wall-time; tương ứng `95,3%` tổng CPU core-seconds) tập trung vào 1 tác vụ `ANN_FULL_TRAIN` đơn nút, trong khi 11 tác vụ `MAP` chiếm `9,8%` (`30,91 s`). Định luật Amdahl giới hạn speedup lý thuyết khi tăng từ `1` lên `3` và `11` máy `e2-standard-4` lần lượt là **`1,07×`** và **`1,10×`** — khớp tuyệt đối với kết quả mô phỏng CloudSim Plus 8.5.7!
+- **Lãng phí của cụm tĩnh (`Balanced` & `Max-Parallel`):** Ở quy mô `50x`, tăng cụm tĩnh từ `1 → 3` VM rút ngắn `16,6 phút` (`1,07×`) nhưng chi phí vọt gấp **`2,81×`** (`$0,648 → $1,822`, hiệu suất cấp phát vCPU tụt xuống `33,25%`); tăng lên `11` VM chỉ nhanh hơn `1,10×` (`23,5 phút`) nhưng chi phí vọt gấp **`10,02×`** (`$6,494`, hiệu suất cấp phát vCPU tụt xuống chỉ **`9,33%`** vì 10/11 VM ngồi chơi!).
+- **Ưu thế tuyệt đối của `Config 4 (Elastic 3 → 1)`:** Đạt đúng tốc độ của `Balanced` (tiết kiệm **`16,6 phút`** ở `50x`) nhưng chi phí chỉ **`$0,651196`** — chỉ nhỉnh hơn `Single` đúng **`$0,0031` (`+0,48%`)**, **rẻ hơn `64,3%`** so với `Balanced` và **rẻ hơn `90,0%`** so với `Max-Parallel (11 VM)`, với hiệu suất cấp phát vCPU đạt **`93,04%`** và chi phí biên chỉ **`$0,00019 / phút tiết kiệm`**!
 
-Config 3 có **makespan ngắn nhất**, nên vẫn thích hợp nếu deadline thật sự
-nghiêm ngặt. Nhưng so với Config 2, chi phí compute cao **4,65–5,31 lần**;
-chi phí tăng thêm để tiết kiệm một phút tăng từ khoảng **0,0044–0,0053 USD**
-(chuyển 1→2) lên **0,053–0,073 USD** (chuyển 2→3). ANN toàn cục chỉ chạy trên
-một VM sau khi 9 MAP hoàn tất, khiến nhiều lõi nhàn rỗi; hiệu suất CPU của
-Config 3 chỉ 8,60–11,41%. Phần VM boot 30 giây trong chi phí 1x là 0,034335
-USD của Config 3 so với 0,003680 USD của Config 2. **Mức tính phí tối thiểu
-60 giây không kích hoạt ở bất kỳ kịch bản nào**, vì mỗi VM tồn tại hơn 60 giây;
-không nên dùng quy tắc đó làm lý do giải thích chênh lệch trong kết quả này.
+---
 
-Ba cấu hình tạo thành các điểm đánh đổi: Config 1 rẻ nhất, Config 3 nhanh
-nhất, Config 2 ở giữa. Không có cấu hình nào tối ưu tuyệt đối nếu chưa đặt
-deadline và ngân sách; đề xuất Config 2 là lựa chọn **cân bằng** với các ưu
-tiên trên. Số CPU cho 10x/50x vẫn là ngoại suy từ workload 1x, còn thời gian
-đọc CSV/Parquet là số đo Spark trên dữ liệu nhân bản vật lý. Bảng không phải
-hóa đơn GCP: chưa đo số request Class A/B, phí chuyển tầng, retrieval khi đọc
-Bronze, Internet egress, dung lượng bản sao/soft delete hoặc thuế. Những khoản
-đó cần log truy cập và chính sách triển khai thực tế trước khi dự toán sản xuất.
+## 4. Chi phí lưu trữ vòng đời 14 tháng & Nhánh bổ sung
+
+- **Lưu trữ 14 tháng (`storage_lifecycle.csv`):**
+  - `1x`: Hot Standard `$0,001483/tháng` (`0,074 GB` Silver+Gold) + Bronze Nearline tháng 1 `$0,014037` + Archive 13 tháng `$0,003509/tháng` (`1,404 GB` TEDP+ERA5) → Tổng 14 tháng: **`$0,080424`** (`10x: $0,804252`, `50x: $4,021256`).
+- **Đo bổ sung riêng Phần 2 (`Bronze → Silver`, `bronze_to_silver_profile.csv`):** `29,99 s` wall · `110,34 s` CPU (`8,5%` tổng tải) · `2.119,5 MB` Peak RSS → cộng thêm `$0,001128` (`1x`) đến `$0,056396` (`50x`) khi chạy chung cụm.
+- **Nhánh Streaming (`spark_streaming_ingest.py`):** Scheduled `availableNow=True` (`~$1,77/tháng`) tiết kiệm **`~93%`** so với Always-On 24/7 (`~$26,50/tháng`).
+- **Lưu ý phạm vi:** Bronze API Crawl bị giới hạn bởi *Network/Rate-Limit* nên không đưa vào CPU-scaling; mạng nội vùng `asia-southeast1` cùng zone có phí `$0` (giới hạn trên khác zone `$0,01/GiB` được ghi nhận riêng ở cột `cross_zone_io_usd_upper`).
+
+---
+
+## 5. Quản trị Chi phí Cloud (Cost Governance & GCP Pricing Models)
+
+Để hoàn thiện mô hình vận hành **FinOps** trên Google Cloud (`asia-southeast1`) theo chuẩn `cost-optimization`:
+
+1. **Chiến lược định giá nâng cao (GCP Pricing Models):**
+   - **Preemptible / Spot VMs (giảm `60%–80%`):** Phù hợp cho 2 worker VM ở pha `MAP` (`Silver → Gold`) trong `Config 4 (Elastic)` vì tác vụ MAP có tính idempotent (chạy lại an toàn nếu bị thu hồi).
+   - **Committed Use Discounts (CUD 1–3 năm, giảm tới `57%`):** Áp dụng cho VM nền cố định nếu mở rộng hệ thống lên vận hành 24/7 ở quy mô sản xuất nhiều năm.
+   - **Sustained Use Discounts (tự động giảm tới `30%`):** Tự kích hoạt nếu VM chạy liên tục >25% số giờ trong tháng.
+2. **Quy ước gắn nhãn phân bổ chi phí (GCP Labels / Tagging Strategy):**
+   - Mọi VM, GCS Bucket và Persistent Disk đều gắn đủ 5 nhãn chuẩn: `project=airquality-lakehouse`, `env=prod`, `layer=bronze|silver|gold|serving`, `workload=batch-etl|ann-train|streaming`, `owner=bigdata-team` — cho phép tách bạch hóa đơn từng tầng trên GCP Billing Export.
+3. **Cảnh báo ngân sách & Phát hiện bất thường (Budget Alerts & Anomaly Detection):**
+   - Thiết lập **GCP Cloud Billing Budget Alerts** theo 3 ngưỡng **`50%` / `80%` / `100%`** ngân sách tháng, kèm phát hiện bất thường chi phí (Cost Anomaly Detection) để chặn sớm tình huống VM bị quên tắt sau phiên chạy Batch hoặc truy vấn quét nhầm file Bronze Archive.
+
+---
+
+## 6. Chi phí phụ (Boot Disk, GCS Ops) & Phân tích Độ nhạy (`sensitivity_analysis.csv`)
+
+1. **Chi phí phụ Compute Engine & GCS (`cost_comparison.csv`):**
+   - **Persistent Boot Disk (`pd-balanced` 30 GB/VM @ `$0,11/GB-tháng`):** ở `50x`, `Single` tốn `$0,019903`, `Elastic` tốn `$0,019998`, `Balanced` tốn `$0,055949`, `Max-Parallel (11 VM)` tốn `$0,199429` (~3,1% chi phí VM).
+   - **GCS Class A/B Operations:** `$0,000008/lần chạy` (không đáng kể nhờ nén 1 file Parquet/tỉnh).
+2. **Phân tích Độ nhạy ở quy mô `50x` (`sensitivity_analysis.csv`, hiệu chỉnh theo `wall_time_sec` 4 vCPU thực đo):**
+   - **Single vs. Elastic (Pareto):** `Elastic (3 → 1)` rút ngắn **`997,7 giây` (~16,6 phút)** so với `Single` (`15.848,6s → 14.850,9s`) với mức tăng chi phí chỉ **`+$0,0031` (`+0,47%`)**, đồng thời rẻ hơn `Balanced` **`64,3%`**.
+   - **Độ nhạy thời gian khởi động (`boot = 0s / 30s / 60s`):** Chênh lệch chi phí `Elastic vs. Single` chỉ dao động từ **`+0,09%`** (`boot=0s`) đến **`+0,85%`** (`boot=60s`).
+   - **Độ nhạy mạng Cross-Zone (`cross_zone_io_usd_upper = $0,02585`):** Ngay cả ở cận trên khác zone, `Elastic` vẫn rẻ hơn `Balanced` **`63,4%`**.
+   - **Độ nhạy tăng tốc pha ANN (`5×` / `10×` qua GPU T4 hoặc LightGBM):** Khi pha `ANN` giảm `10×`, `Elastic (3 → 1)` tăng tốc tới **`1,49×`** so với `Single` (`3.021,9s → 2.024,2s`) trong khi vẫn rẻ hơn `Balanced` **`49,0%`**.

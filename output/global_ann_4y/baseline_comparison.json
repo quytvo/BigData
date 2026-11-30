@@ -1,0 +1,80 @@
+[
+  {
+    "model": "Persistence 24h (Naive)",
+    "family": "Naive",
+    "val_rmse": 20.6614,
+    "test_rmse": 17.5762,
+    "test_mae": 10.7167,
+    "test_r2": 0.4138,
+    "vs_persistence_pct": 0.0,
+    "provinces_beating_persistence": "0/11",
+    "peak_gt50_recall_pct": 63.04,
+    "peak_gt50_rmse": 33.1644,
+    "train_sec": 0.0
+  },
+  {
+    "model": "Ridge Regression (L2)",
+    "family": "Linear",
+    "val_rmse": 17.5824,
+    "test_rmse": 14.7372,
+    "test_mae": 9.511,
+    "test_r2": 0.5879,
+    "vs_persistence_pct": 16.15,
+    "provinces_beating_persistence": "9/11",
+    "peak_gt50_recall_pct": 56.06,
+    "peak_gt50_rmse": 29.6854,
+    "train_sec": 0.06
+  },
+  {
+    "model": "Random Forest (Bagging)",
+    "family": "Tree Bagging",
+    "val_rmse": 17.5912,
+    "test_rmse": 14.2946,
+    "test_mae": 8.9201,
+    "test_r2": 0.6123,
+    "vs_persistence_pct": 18.67,
+    "provinces_beating_persistence": "10/11",
+    "peak_gt50_recall_pct": 55.4,
+    "peak_gt50_rmse": 30.0633,
+    "train_sec": 20.41
+  },
+  {
+    "model": "LightGBM (GBDT)",
+    "family": "GBDT",
+    "val_rmse": 17.2421,
+    "test_rmse": 14.3707,
+    "test_mae": 8.9552,
+    "test_r2": 0.6081,
+    "vs_persistence_pct": 18.24,
+    "provinces_beating_persistence": "10/11",
+    "peak_gt50_recall_pct": 54.47,
+    "peak_gt50_rmse": 30.4472,
+    "train_sec": 1.11
+  },
+  {
+    "model": "Vanilla MLP (MSE, No Residual)",
+    "family": "Deep Learning Baseline",
+    "val_rmse": 17.8735,
+    "test_rmse": 14.7128,
+    "test_mae": 9.3907,
+    "test_r2": 0.5893,
+    "vs_persistence_pct": 16.29,
+    "provinces_beating_persistence": "9/11",
+    "peak_gt50_recall_pct": 54.65,
+    "peak_gt50_rmse": 30.6978,
+    "train_sec": 34.05
+  },
+  {
+    "model": "Global ANN (Proposed)",
+    "family": "Proposed Deep Learning",
+    "val_rmse": 16.7335,
+    "test_rmse": 14.2793,
+    "test_mae": 9.0279,
+    "test_r2": 0.6131,
+    "vs_persistence_pct": 18.76,
+    "provinces_beating_persistence": "10/11",
+    "peak_gt50_recall_pct": 62.66,
+    "peak_gt50_rmse": 28.5882,
+    "train_sec": 232.04
+  }
+]

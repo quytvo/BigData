@@ -1,0 +1,134 @@
+{
+  "mode": "demo",
+  "watermark_delay": "6 hours",
+  "window_duration": "1 hour",
+  "output_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\streaming\\silver_province_realtime",
+  "checkpoint_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\streaming\\_checkpoints\\cem_hourly_6h",
+  "total_microbatches": 7,
+  "total_rows_dropped_by_watermark": 1,
+  "finalized_parquet_windows": 5,
+  "batch_progress": [
+    {
+      "batch_id": 0,
+      "num_input_rows": 4,
+      "num_output_rows": -1,
+      "event_time_max": "2026-06-30T10:00:00.000Z",
+      "event_time_watermark": "1970-01-01T00:00:00.000Z",
+      "state_rows_total": 3,
+      "rows_dropped_by_watermark": 0,
+      "source_file": "batch_01_initial.csv"
+    },
+    {
+      "batch_id": 1,
+      "num_input_rows": 0,
+      "num_output_rows": -1,
+      "event_time_max": null,
+      "event_time_watermark": "2026-06-30T04:00:00.000Z",
+      "state_rows_total": 3,
+      "rows_dropped_by_watermark": 0,
+      "source_file": "batch_01_initial.csv"
+    },
+    {
+      "batch_id": 2,
+      "num_input_rows": 2,
+      "num_output_rows": -1,
+      "event_time_max": "2026-06-30T15:00:00.000Z",
+      "event_time_watermark": "2026-06-30T04:00:00.000Z",
+      "state_rows_total": 5,
+      "rows_dropped_by_watermark": 0,
+      "source_file": "batch_02_advance_watermark.csv"
+    },
+    {
+      "batch_id": 3,
+      "num_input_rows": 0,
+      "num_output_rows": -1,
+      "event_time_max": null,
+      "event_time_watermark": "2026-06-30T09:00:00.000Z",
+      "state_rows_total": 3,
+      "rows_dropped_by_watermark": 0,
+      "source_file": "batch_02_advance_watermark.csv"
+    },
+    {
+      "batch_id": 4,
+      "num_input_rows": 2,
+      "num_output_rows": -1,
+      "event_time_max": "2026-06-30T10:30:00.000Z",
+      "event_time_watermark": "2026-06-30T09:00:00.000Z",
+      "state_rows_total": 3,
+      "rows_dropped_by_watermark": 1,
+      "source_file": "batch_03_late_arrivals.csv"
+    },
+    {
+      "batch_id": 5,
+      "num_input_rows": 2,
+      "num_output_rows": -1,
+      "event_time_max": "2026-06-30T22:00:00.000Z",
+      "event_time_watermark": "2026-06-30T09:00:00.000Z",
+      "state_rows_total": 5,
+      "rows_dropped_by_watermark": 0,
+      "source_file": "batch_04_flush_windows.csv"
+    },
+    {
+      "batch_id": 6,
+      "num_input_rows": 0,
+      "num_output_rows": -1,
+      "event_time_max": null,
+      "event_time_watermark": "2026-06-30T16:00:00.000Z",
+      "state_rows_total": 2,
+      "rows_dropped_by_watermark": 0,
+      "source_file": "batch_04_flush_windows.csv"
+    }
+  ],
+  "finalized_records": [
+    {
+      "province_name": "HCM",
+      "window_start": "2026-06-30T08:00:00",
+      "window_end": "2026-06-30T09:00:00",
+      "pm25_mean": 25.0,
+      "pm25_max": 25.0,
+      "record_count": 1,
+      "active_stations": 1,
+      "aqi_category": "Moderate"
+    },
+    {
+      "province_name": "HCM",
+      "window_start": "2026-06-30T15:00:00",
+      "window_end": "2026-06-30T16:00:00",
+      "pm25_mean": 30.0,
+      "pm25_max": 30.0,
+      "record_count": 1,
+      "active_stations": 1,
+      "aqi_category": "Moderate"
+    },
+    {
+      "province_name": "Hà Nội",
+      "window_start": "2026-06-30T08:00:00",
+      "window_end": "2026-06-30T09:00:00",
+      "pm25_mean": 70.0,
+      "pm25_max": 80.0,
+      "record_count": 2,
+      "active_stations": 2,
+      "aqi_category": "Unhealthy_Sensitive"
+    },
+    {
+      "province_name": "Hà Nội",
+      "window_start": "2026-06-30T10:00:00",
+      "window_end": "2026-06-30T11:00:00",
+      "pm25_mean": 70.0,
+      "pm25_max": 90.0,
+      "record_count": 2,
+      "active_stations": 2,
+      "aqi_category": "Unhealthy_Sensitive"
+    },
+    {
+      "province_name": "Hà Nội",
+      "window_start": "2026-06-30T15:00:00",
+      "window_end": "2026-06-30T16:00:00",
+      "pm25_mean": 90.0,
+      "pm25_max": 90.0,
+      "record_count": 1,
+      "active_stations": 1,
+      "aqi_category": "Unhealthy"
+    }
+  ]
+}

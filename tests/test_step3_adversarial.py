@@ -35,8 +35,10 @@ if str(CODE_DIR) not in sys.path:
 
 try:
     from build_lakehouse_spark import compute_pandas_reference_gold, CANONICAL_49_FEATURES
+    from spark_feature_engineering import GOLD_EXTRA_9_FEATURES
 except ImportError:
     from code.lakehouse.build_lakehouse_spark import compute_pandas_reference_gold, CANONICAL_49_FEATURES
+    from code.lakehouse.spark_feature_engineering import GOLD_EXTRA_9_FEATURES
 
 EXPECTED_PROVINCES = [
     "Bắc Ninh", "Gia Lai", "HCM", "Hà Nội", "Hưng Yên",
@@ -107,13 +109,27 @@ class TestStep3AdversarialParity:
             )
 
     def test_03_zero_nulls_and_nans_across_all_61_columns(self, gold_parquet_data):
-        """Verifies exactly 0 nulls / NaNs across all 61 columns in the Gold table."""
-        df = gold_parquet_data
+        """Verifies 70 Gold columns: 264 boundary NULLs strictly on pm25_lag48 (first 24h/province) and 0 elsewhere."""
+        df = gold_parquet_data.copy()
+        assert len(df.columns) == 70, f"Expected 70 Gold columns, found {len(df.columns)}: {list(df.columns)}"
+        df["province_name"] = df["province_name"].astype(str)
+        ts_target = pd.to_datetime(df["target_time"])
+        if getattr(ts_target.dt, "tz", None) is not None:
+            ts_target = ts_target.dt.tz_convert("UTC").dt.tz_localize(None)
+        df["target_time"] = ts_target
+        df = df.sort_values(["province_name", "target_time"]).reset_index(drop=True)
+
         null_counts = df.isnull().sum()
-        total_nulls = int(null_counts.sum())
-        assert total_nulls == 0, (
-            f"Detected {total_nulls} nulls in Gold dataset! Columns with nulls:\n"
+        non_lag48_nulls = int(null_counts.drop(labels=["pm25_lag48"]).sum())
+        assert non_lag48_nulls == 0, (
+            f"Detected {non_lag48_nulls} nulls in non-lag48 Gold columns:\n"
             f"{null_counts[null_counts > 0]}"
+        )
+        lag48_mask = df["pm25_lag48"].isna().to_numpy()
+        row_in_prov = df.groupby("province_name", sort=False).cumcount().to_numpy()
+        assert int(lag48_mask.sum()) == 264, f"Expected 264 pm25_lag48 nulls, got {int(lag48_mask.sum())}"
+        assert np.array_equal(lag48_mask, row_in_prov < 24), (
+            "pm25_lag48 nulls must appear strictly in the first 24 Gold rows of each province."
         )
 
     def test_04_temporal_continuity_and_boundary_trimming_48h(self, gold_parquet_data):
@@ -166,11 +182,13 @@ class TestStep3AdversarialParity:
             )
 
     def test_05_deep_numerical_error_bound_vs_pandas_all_features(self, gold_parquet_data):
-        """Verifies maximum absolute difference vs Pandas reference is strictly < 1e-5 across all 50 targets."""
+        """Verifies maximum absolute difference vs Pandas reference is strictly < 1e-5 across all 59 targets."""
         df_spark = gold_parquet_data.copy()
         df_pandas = compute_pandas_reference_gold(CLEANED_TEDP_CSV, WEATHER_CSV)
 
         df_spark["target_time"] = pd.to_datetime(df_spark["target_time"])
+        if getattr(df_spark["target_time"].dt, "tz", None) is not None:
+            df_spark["target_time"] = df_spark["target_time"].dt.tz_convert("UTC").dt.tz_localize(None)
         df_pandas["target_time"] = pd.to_datetime(df_pandas["target_time"])
         df_spark["province_name"] = df_spark["province_name"].astype(str)
         df_pandas["province_name"] = df_pandas["province_name"].astype(str)
@@ -178,14 +196,17 @@ class TestStep3AdversarialParity:
         df_spark = df_spark.sort_values(["province_name", "target_time"]).reset_index(drop=True)
         df_pandas = df_pandas.sort_values(["province_name", "target_time"]).reset_index(drop=True)
 
-        assert len(df_spark) == len(df_pandas) == EXPECTED_TOTAL_ROWS_FULL
+        assert len(df_spark) == len(df_pandas) == 240240
 
-        cols_to_check = ["y"] + CANONICAL_49_FEATURES
+        cols_to_check = ["y"] + CANONICAL_49_FEATURES + GOLD_EXTRA_9_FEATURES
         for col in cols_to_check:
             s_vals = df_spark[col].to_numpy(dtype=np.float64)
             p_vals = df_pandas[col].to_numpy(dtype=np.float64)
-            diff = np.abs(s_vals - p_vals)
-            max_d = float(np.max(diff))
+            s_nans = np.isnan(s_vals)
+            p_nans = np.isnan(p_vals)
+            assert np.array_equal(s_nans, p_nans), f"NaN mask mismatch for '{col}'"
+            valid = ~s_nans
+            max_d = float(np.max(np.abs(s_vals[valid] - p_vals[valid]))) if np.any(valid) else 0.0
 
             assert max_d < NUMERICAL_TOLERANCE, (
                 f"Feature '{col}' max absolute diff {max_d:.8e} >= {NUMERICAL_TOLERANCE}!"
@@ -225,7 +246,10 @@ class TestStep3AdversarialParity:
         """Verifies filtering by cutoff date yields exactly 279,840 rows (25,440 per province)."""
         df = gold_parquet_data
         cutoff_dt = pd.to_datetime(CUTOFF_DATE_STR)
-        df_filtered = df[pd.to_datetime(df["target_time"]) <= cutoff_dt]
+        ts_target = pd.to_datetime(df["target_time"])
+        if getattr(ts_target.dt, "tz", None) is not None:
+            ts_target = ts_target.dt.tz_convert("UTC").dt.tz_localize(None)
+        df_filtered = df[ts_target <= cutoff_dt]
 
         assert len(df_filtered) == EXPECTED_TOTAL_ROWS_FILTERED, (
             f"Filtered row count {len(df_filtered)} != {EXPECTED_TOTAL_ROWS_FILTERED}"

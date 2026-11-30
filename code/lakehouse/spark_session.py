@@ -9,6 +9,7 @@ Provides optimized configuration for the Air Quality Medallion Lakehouse:
 - Adaptive Query Execution (AQE): sql.adaptive.enabled = true
 - TimeZone: sql.session.timeZone = UTC
 - Parquet Compression: sql.parquet.compression.codec = snappy
+- Parquet Timestamps: sql.parquet.outputTimestampType = TIMESTAMP_MICROS (INT64 with min/max row-group stats)
 - Event Logging: spark.eventLog.enabled = true, eventLog.dir = output/spark_event_logs/
 - Spark Web UI: active wait loop support and keep-ui flag on port 4040.
 """
@@ -17,11 +18,14 @@ from __future__ import annotations
 
 import argparse
 import logging
+import math
 import os
 import sys
 import time
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from pyspark.sql import SparkSession
 
@@ -85,6 +89,52 @@ def _is_winutils_available() -> bool:
         return False
     winutils_exe = Path(hadoop_home) / "bin" / "winutils.exe"
     return winutils_exe.is_file()
+
+
+def serialize_observation_metrics(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Converts PySpark Observation.get metrics into JSON-serializable Python primitives.
+
+    Must be called while the SparkSession/Py4J gateway is still active because
+    Timestamp/Date metrics returned by Observation.get are Py4J JavaObjects.
+    """
+    from py4j.java_gateway import JavaObject
+
+    out: Dict[str, Any] = {}
+    for key, val in (raw or {}).items():
+        if val is None:
+            out[key] = None
+        elif isinstance(val, bool):
+            out[key] = val
+        elif isinstance(val, int):
+            out[key] = val
+        elif isinstance(val, float):
+            out[key] = val if math.isfinite(val) else None
+        elif isinstance(val, str):
+            out[key] = val
+        elif isinstance(val, (datetime, date)):
+            out[key] = val.isoformat()
+        elif isinstance(val, Decimal):
+            fval = float(val)
+            out[key] = fval if math.isfinite(fval) else None
+        elif isinstance(val, JavaObject) or type(val).__name__ == "JavaObject":
+            text = str(val.toString())
+            if text.endswith(".0"):
+                text = text[:-2]
+            out[key] = text
+        elif hasattr(val, "item") and callable(getattr(val, "item")):
+            item_val = val.item()
+            if isinstance(item_val, float) and not math.isfinite(item_val):
+                out[key] = None
+            else:
+                out[key] = item_val
+        elif hasattr(val, "toString"):
+            text = str(val.toString())
+            if text.endswith(".0"):
+                text = text[:-2]
+            out[key] = text
+        else:
+            out[key] = str(val)
+    return out
 
 
 def wait_for_webui(spark: SparkSession, keep_ui_seconds: int = 0) -> None:
@@ -183,14 +233,18 @@ def get_spark_session(
         # Resource allocation
         .config("spark.driver.memory", driver_memory)
         .config("spark.sql.shuffle.partitions", shuffle_partitions)
-        # Catalyst & PyArrow optimization
+        # Catalyst, AQE, Kryo & PyArrow optimization
+        .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
         .config("spark.sql.execution.arrow.pyspark.enabled", "true")
         .config("spark.sql.adaptive.enabled", "true")
         .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
+        .config("spark.sql.adaptive.skewJoin.enabled", "true")
         # Timezone consistency (ERA5 + CEM sync)
         .config("spark.sql.session.timeZone", "UTC")
-        # Storage format & compression
+        # Storage format, compression & row-group timestamp statistics
         .config("spark.sql.parquet.compression.codec", "snappy")
+        .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
+        .config("spark.sql.parquet.mergeSchema", "false")
         # Web UI
         .config("spark.ui.port", "4040")
         .config("spark.ui.enabled", "true")
@@ -271,6 +325,7 @@ def main() -> None:
         "spark.sql.adaptive.enabled",
         "spark.sql.session.timeZone",
         "spark.sql.parquet.compression.codec",
+        "spark.sql.parquet.outputTimestampType",
         "spark.eventLog.enabled",
         "spark.eventLog.dir",
         "spark.ui.port",

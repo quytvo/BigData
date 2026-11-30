@@ -1,0 +1,40 @@
+======================================================================================
+PYSPARK LAKEHOUSE IN-FLIGHT OBSERVATION DATA QUALITY AUDIT REPORT
+======================================================================================
+Generated At (UTC) : 2026-11-29T13:44:29.452161+00:00
+--------------------------------------------------------------------------------------
+[SILVER] tedp_province (Observation: dq_silver_metrics)
+  Total Rows         : 240,768
+  Datetime Range     : 2024-01-01 00:00:00 -> 2026-06-30 23:00:00
+  Key Nulls          : 0
+  Float Nulls/NaNs   : 0
+  Inserted Rows      : 4,489
+  Imputed PM2.5 Rows : 4,489
+  Negative PM2.5     : 0
+  PM2.5 Range / Mean : [0.2219604395604395, 337.40765019607846] (mean=28.78811245591569)
+  AQI Range          : [0.505, 387.40765019607846]
+--------------------------------------------------------------------------------------
+[SILVER] weather_province (Observation: dq_weather_metrics)
+  Total Rows         : 240,768
+  Datetime Range     : 2024-01-01 00:00:00 -> 2026-06-30 23:00:00
+  Key Nulls          : 0
+  Weather Nulls/NaNs : 0
+  Temp Range (C)     : [6.45, 41.75]
+  BLH Range (m)      : [10.0, 3030.0]
+--------------------------------------------------------------------------------------
+[GOLD] global_ann_features (Observation: dq_gold_metrics)
+  Total Rows         : 240,240
+  Origin Time Range  : 2024-01-02 00:00:00 -> 2026-06-29 23:00:00
+  Target Time Range  : 2024-01-03 00:00:00 -> 2026-06-30 23:00:00
+  Label y Nulls      : 0
+  pm25_lag48 Nulls   : 264
+  Other 58 Col Nulls : 0
+  y Range / Mean     : [0.2219604395604395, 337.40765019607846] (mean=28.772418917861703)
+  blh_mean_24h Range : [62.5, 1599.7916666666667]
+  rain_hours_24h     : [0.0, 24.0]
+--------------------------------------------------------------------------------------
+[PARQUET LAYOUT & SORT AUDIT]
+  tedp_province      : partitions=11, files=11, 1_file_per_part=True, sorted_asc(datetime)=True
+  weather_province   : partitions=11, files=11, 1_file_per_part=True, sorted_asc(datetime)=True
+  global_ann_features : partitions=11, files=11, 1_file_per_part=True, sorted_asc(target_time)=True
+======================================================================================

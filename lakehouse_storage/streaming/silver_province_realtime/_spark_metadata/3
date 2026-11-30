@@ -1,0 +1,3 @@
+v1
+{"path":"file:///D:/năm%204/big%20data/Final_Project_Plan/lakehouse_storage/streaming/silver_province_realtime/province_name=HCM/part-00000-21e6eff3-7cc0-46f0-aeaf-f88309d15664.c000.snappy.parquet","size":2968,"isDir":false,"modificationTime":1795531692917,"blockReplication":1,"blockSize":33554432,"action":"add"}
+{"path":"file:///D:/năm%204/big%20data/Final_Project_Plan/lakehouse_storage/streaming/silver_province_realtime/province_name=Hà%2520Nội/part-00000-6e4c1063-c9bc-456d-8497-bf264cc631da.c000.snappy.parquet","size":3042,"isDir":false,"modificationTime":1795531692929,"blockReplication":1,"blockSize":33554432,"action":"add"}

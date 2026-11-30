@@ -1,67 +1,30 @@
-# Measured workload and CloudSim Plus benchmark
+# Measured Workload and CloudSim Plus 8.5.7 Benchmark (11 Provinces + Elastic)
 
 The profile at `output/cloudsim_benchmark/workload_profile.csv` is generated
-from nine real Silver TEDP partitions and Global ANN training. It contains
-nine MAP tasks and one ANN task. Its separate nine-province ANN training run
-does not replace the project's existing full-model checkpoint.
-To repeat the nine-province measurement, run:
+from **all 11 real Silver TEDP partitions** (`240,768` Silver rows / `240,240` Gold rows, `239,976` ANN training samples after `pm25_lag48` dropna) and real Global ANN training (`128×2` GELU+BatchNorm + Direct Multi-Horizon 7-day). It contains **11 MAP tasks** and **1 REDUCE ANN task**. Its separate measurement run does not overwrite the production model checkpoint in `output/global_ann_4y/`.
+
+To repeat the 11-province measurement and CloudSim Plus 8.5.7 simulation:
 
 ```bash
 docker build -f Dockerfile.spark -t airquality-spark:3.5.1 .
-docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 work_load.py --epochs 250
+docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 work_load.py --epochs 80 --patience 50
 docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 python3 code/simulation/measure_storage.py
-python code/simulation/run_cloudsim_benchmark.py
+python code/simulation/run_cloudsim_benchmark.py --engine cloudsim --c2-core-factor 1.3 --output output/cloudsim_benchmark/cloudsim_c2_sensitivity.csv
+python code/simulation/run_cloudsim_benchmark.py --engine cloudsim --c2-core-factor 1.0 --output output/cloudsim_benchmark/cloudsim_results.csv
+python code/simulation/analyze_cloud_costs.py
 ```
 
-The last command starts the official Java CloudSim Plus 8.5.7 engine in a
-Maven/JDK 25 Docker container. It writes `cloudsim_plan.csv` (measured input
-converted to Cloudlets), `cloudsim_events.csv` (the engine's actual start,
-finish and VM lifecycle timestamps), and `cloudsim_results.csv`. Docker must
-be running; the Maven image and dependencies download automatically on first
-use. `--engine analytic` runs the earlier Python estimate separately and writes
-`analytic_results.csv` by default, keeping the CloudSim result intact.
+The CloudSim command starts the official Java **CloudSim Plus 8.5.7** engine in a
+Maven/JDK 25 Docker container (`maven:3.9-eclipse-temurin-25`). It writes `cloudsim_plan.csv` (12 scenarios = 3 scales × 4 configs: `single`, `balanced`, `max_parallel`, `elastic`), `cloudsim_events.csv` (actual start, finish, and VM lifecycle timestamps), and `cloudsim_results.csv`. `--engine analytic` runs the matching Python analytic model separately.
 
-`work_load.py` selects the nine largest Silver TEDP province partitions unless
-`--provinces` supplies exactly nine names. Include Hà Nội when overriding the
-selection, since the storage benchmark uses it for the representative query.
-The profiler runs the project's real PySpark
-Gold feature transformation and Parquet write for each province, then trains
-the actual Global ANN on those freshly measured Gold partitions. It records process-tree CPU
-seconds, elapsed seconds, row counts, disk bytes, memory observations, and
-the container's effective CPU/RAM limits. `host_cores` describes the physical
-host and can exceed Docker's `allocated_cores` quota. A
-failed operation leaves the previous profile untouched. The ANN uses the project's
-default architecture and early stopping; `--epochs` caps the real training run.
-Before timing the nine MAP tasks, it executes four real Gold transformations as
-a Spark warmup. This keeps JVM and Catalyst initialization from making the
-first province look artificially heavy; the scenario's fixed 30-second VM
-startup remains a modeling assumption.
+`work_load.py` automatically discovers all available Silver TEDP province partitions (handling Spark's URL-encoded `%20` Hive partition names via `urllib.parse.unquote`) unless `--provinces` supplies an explicit subset. Include `Hà Nội` when overriding the selection, since `measure_storage.py` uses it as the representative partition-pruned query province. Before timing the 11 MAP tasks, `work_load.py` executes four real Gold transformations as a Spark JVM/Catalyst warmup.
 
-`storage_benchmark.csv` was measured on the same nine provinces. The script
-materializes a CSV from the real Silver Parquet table, replicates the source
-records physically for 10x and 50x, and times actual Spark full CSV scans and
-partition-pruned Parquet reads. The simulator checks that both input CSVs name
-the same provinces. Measured process-tree CPU seconds are converted to
-Cloudlet lengths using an assumed reference rate of 1,000 MIPS per vCPU.
-This conversion gives CloudSim a time scale; it is not a measured GCP MIPS
-rating. The scenario assumes CPU core-seconds scale ideally with vCPU count;
-`--c2-core-factor` can supply a
-measured C2/E2 per-core ratio (default 1). It models 30 seconds VM boot,
-shared-storage ingress and remote-worker Gold transfer at an assumed 1 Gbps,
-LPT scheduling, one global ANN reduction after the maps, and a small 0.2-second
-CloudSim event-order margin. Network and I/O waits are represented by Cloudlet
-submission delays; CloudSim executes the CPU work on its VMs. It applies
-per-second compute billing with a 60-second minimum, and the three hourly
-rates specified for this project. Those fixed rates are scenario inputs, not
-a current Google Cloud price quote. Network charges and storage charges are
-outside the reported compute cost. CPU efficiency is measured core-seconds
-divided by the sum of provisioned physical core-seconds while each VM is active,
-including boot, I/O and transfer intervals. The broker retains all VMs until
-the ANN finishes; billing uses the VM destruction timestamps in the CloudSim
-event trace. The 10x and 50x CPU demand is an
-ideal linear extrapolation of the measured 1x pipeline; their storage read
-latencies were measured against physically replicated source records.
+`storage_benchmark.csv` is measured on the exact same 11 provinces (`1x = 240,768`, `10x = 2,407,680`, `50x = 12,038,400` rows), timing real Spark full CSV scans vs partition-pruned Parquet reads.
 
-The benchmark executes Java CloudSim Plus VMs and Cloudlets. It does not run
-the pipeline on real GCP instances; performance at 10x and 50x and the
-C2-to-E2 core ratio remain simulation assumptions.
+### Simulation Assumptions & Billing Semantics
+- Measured process-tree CPU seconds are converted to Cloudlet lengths using an assumed reference rate of `1,000 MIPS/vCPU` (with optional `--c2-core-factor` for C2 instances; default `1.0`, sensitivity tested at `1.3`).
+- Models `30s` VM boot, shared-storage ingress and remote-worker Gold transfer at `1 Gbps`, LPT scheduling, one global ANN reduction after all MAP tasks + transfers complete, and a `0.2s` CloudSim event-order margin.
+- **Static vs Elastic VM Lifecycle:**
+  - `single` (`1 × e2-standard-2`), `balanced` (`3 × e2-standard-4`), and `max_parallel` (`11 × c2-standard-8`, scaled dynamically to `1 VM/province`) keep all VMs allocated until the global ANN task finishes.
+  - `elastic` (`3 × e2-standard-4` for MAP → `1 × e2-standard-4` for REDUCE) configures CloudSim Plus `DatacenterBrokerSimple.setVmDestructionDelayFunction` so worker VMs (`vm_id > 0`) are released right after their final MAP Cloudlet and Gold transfer finish, while VM 0 remains alive through the global ANN task.
+- Per-second compute billing with a 60-second minimum applies to each VM's actual CloudSim destruction timestamp. `10x` and `50x` CPU demand is a linear extrapolation of measured `1x` CPU core-seconds; storage read latencies are measured on physically replicated datasets.

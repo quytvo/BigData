@@ -120,11 +120,11 @@ class TestStep5BenchmarkDocker:
                 f"Benchmark results missing required scale '{required_scale}'. Present: {scales_present}"
             )
 
-        # Check row counts by scale
+        # Check row counts by scale (11 provinces x 21,888 hours)
         expected_rows = {
-            "1x": 280632,
-            "10x": 2806320,
-            "50x": 14031600,
+            "1x": 240768,
+            "10x": 2407680,
+            "50x": 12038400,
         }
 
         for scale_name, exp_count in expected_rows.items():

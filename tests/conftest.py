@@ -199,6 +199,8 @@ def assert_temporal_continuity(
         )
 
         actual_times = pd.to_datetime(prov_df[datetime_col])
+        if getattr(actual_times.dt, "tz", None) is not None:
+            actual_times = actual_times.dt.tz_convert("UTC").dt.tz_localize(None)
         # Check start and end
         assert str(actual_times.iloc[0]) == start_time, (
             f"Province '{prov}' start time is {actual_times.iloc[0]}, expected {start_time}."

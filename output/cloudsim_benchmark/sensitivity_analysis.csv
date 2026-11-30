@@ -1,0 +1,10 @@
+analysis_group,scenario,scale,single_makespan_sec,elastic_makespan_sec,balanced_makespan_sec,elastic_time_saved_vs_single_sec,elastic_speedup_vs_single,single_cost_usd,elastic_cost_usd,balanced_cost_usd,elastic_cost_delta_vs_single_usd,elastic_cost_delta_vs_single_pct,elastic_savings_vs_balanced_pct
+single_vs_elastic_pareto,1x_measured_same_zone,1x,349.77,327.95,327.84,21.81,1.0665,0.014311,0.018359,0.040235,0.004048,28.29,54.37
+single_vs_elastic_pareto,10x_measured_same_zone,10x,3195.15,2995.0,2994.89,200.14,1.0668,0.130681,0.133339,0.367509,0.002658,2.03,63.72
+single_vs_elastic_pareto,50x_measured_same_zone,50x,15849.02,14851.32,14851.22,997.7,1.0672,0.648089,0.651196,1.821845,0.003107,0.48,64.26
+50x_sensitivity,boot_0s_prewarmed,50x,15818.62,14820.92,14820.92,997.7,1.0673,0.646821,0.647435,1.818043,0.000613,0.09,64.39
+50x_sensitivity,boot_30s_baseline,50x,15848.62,14850.92,14850.92,997.7,1.0672,0.648048,0.651115,1.821723,0.003067,0.47,64.26
+50x_sensitivity,boot_60s_cold_start,50x,15878.62,14880.92,14880.92,997.7,1.067,0.649275,0.654795,1.825403,0.00552,0.85,64.13
+50x_sensitivity,cross_zone_network_upper,50x,15848.62,14850.92,14850.92,997.7,1.0672,0.648048,0.676969,1.847577,0.028921,4.46,63.36
+50x_sensitivity,ann_5x_faster_lightgbm_or_gpu,50x,4447.07,3449.37,3449.37,997.7,1.2892,0.181874,0.18494,0.4232,0.003067,1.69,56.3
+50x_sensitivity,ann_10x_faster_gpu_t4,50x,3021.88,2024.18,2024.18,997.7,1.4929,0.123566,0.126674,0.2484,0.003108,2.51,49.0

@@ -1,4 +1,4 @@
-"""Measure CSV full scans and partitioned Parquet reads on the profile's nine provinces.
+"""Measure CSV full scans and partitioned Parquet reads on the profile's selected provinces.
 
 The 10x and 50x datasets replicate the observed province records, matching the
 repository's existing multi-scale storage benchmark method. Every latency is
@@ -16,16 +16,31 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 sys.path.insert(0, str(ROOT / "code/lakehouse"))
 OUT = ROOT / "output/cloudsim_benchmark"
+
+
+def resolve_province_partition(root: Path, province: str) -> Path:
+    direct = root / f"province_name={province}"
+    if direct.is_dir():
+        return direct
+    for candidate in root.glob("province_name=*"):
+        if candidate.is_dir() and unquote(candidate.name.split("=", 1)[1]) == province:
+            return candidate
+    raise FileNotFoundError(f"Missing partition for {province} under {root}")
 
 
 def profile_provinces(path: Path) -> list[str]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     provinces = [r["province_name"] for r in rows if r.get("task_stage") == "MAP_DATA_PREP"]
-    if len(provinces) != 9 or len(set(provinces)) != 9:
-        raise ValueError("A measured nine-province workload profile is required")
+    if not provinces or len(set(provinces)) != len(provinces):
+        raise ValueError("A measured multi-province workload profile is required")
     if "Hà Nội" not in provinces:
         raise ValueError("Storage benchmark requires Hà Nội as its representative query province")
     return provinces
@@ -76,7 +91,7 @@ def main() -> None:
     source = ROOT / "lakehouse_storage/silver/tedp_province"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     rows = []
-    spark = get_spark_session(app_name="NineProvince_Storage_Benchmark",
+    spark = get_spark_session(app_name="Province_Storage_Benchmark",
                               driver_memory="5g", shuffle_partitions="16")
     try:
         with tempfile.TemporaryDirectory(prefix="storage_", dir=args.output.parent) as temp:
@@ -85,16 +100,14 @@ def main() -> None:
             base_parquet.mkdir()
             base_csv = temp / "csv_1x.csv"
             for province in provinces:
-                part = source / f"province_name={province}"
-                if not part.is_dir():
-                    raise FileNotFoundError(part)
+                part = resolve_province_partition(source, province)
                 shutil.copytree(part, base_parquet / part.name)
-            # This CSV is materialized from the actual nine-province Silver
+            # This CSV is materialized from the actual selected-province Silver
             # Parquet table, rather than invented or downloaded records.
             frame = pd.read_parquet(base_parquet)
             expected_1x = len(frame)
-            if expected_1x == 0 or frame.province_name.nunique() != 9:
-                raise ValueError("Selected Silver table does not contain nine populated provinces")
+            if expected_1x == 0 or frame.province_name.nunique() != len(provinces):
+                raise ValueError(f"Selected Silver table does not contain {len(provinces)} populated provinces")
             target_1x = int((frame.province_name == target_province).sum())
             frame.to_csv(base_csv, index=False)
             del frame

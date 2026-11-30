@@ -1,6 +1,6 @@
 # KIẾN TRÚC VÀ QUY TRÌNH PIPELINE END-TO-END HỆ THỐNG DỰ BÁO BỤI MỊN PM2.5
 
-Tài liệu này mô tả chi tiết kiến trúc kỹ thuật, luồng luân chuyển dữ liệu (Data Flow), thiết kế các tầng lưu trữ (Medallion Lakehouse Architecture), đặc tả 49 đặc trưng tính toán trên Apache Spark và quy trình vận hành End-to-End từ khâu thu thập dữ liệu (Ingestion) đến huấn luyện mô hình Spatio-Temporal Global ANN, suy luận dự báo 24 giờ thời gian thực và đo tải hạ tầng phục vụ mô phỏng CloudSim.
+Tài liệu này mô tả chi tiết kiến trúc kỹ thuật, luồng luân chuyển dữ liệu (Data Flow), thiết kế các tầng lưu trữ (Medallion Lakehouse Architecture), bộ **39 đặc trưng sạch** (lọc từ Gold Parquet và bổ sung 6 tích phân quỹ đạo khí tượng 24h) và quy trình vận hành End-to-End từ khâu thu thập dữ liệu (Ingestion) đến huấn luyện mô hình **Global ANN (Residual MLP + Peak-Weighted Wrapped Huber + Telescoping Direct Multi-Horizon `1..168h`)**, suy luận dự báo đa tầm nhìn 11 tỉnh và đo tải hạ tầng phục vụ mô phỏng CloudSim.
 
 ---
 
@@ -14,37 +14,35 @@ Toàn bộ quy trình ETL và trích xuất đặc trưng được xây dựng b
 flowchart TD
     subgraph Data_Sources ["1. Nguon Du Lieu Ngoai Vi"]
         S_TEDP["CEM / TEDP API - Quan trac o nhiem theo gio (28 tram)"]
-        S_OM_ARCH["Open-Meteo Archive API - Khi tuong ERA5 lich su 3 nam"]
-        S_OM_FC["Open-Meteo Forecast API - Du bao khi tuong 24h & Cau noi 72h"]
+        S_OM_ARCH["Open-Meteo Archive API - Khi tuong ERA5 lich su (01/2024 - 06/2026)"]
     end
 
     subgraph Bronze_Layer ["2. Bronze Layer (Raw Storage)"]
         B_PART["tedp_raw_monthly/*.csv - Checkpoint phan vung theo thang"]
-        B_ALL["tedp_aqi_pm25_hourly.csv - Kho du lieu tho tong hop (474.286 dong)"]
+        B_ALL["tedp_aqi_pm25_hourly.csv - Kho du lieu tho tong hop"]
     end
 
     subgraph Silver_Layer ["3. Silver Layer (Cleaned & Curated Parquet)"]
-        C_STATION["silver/tedp_station/ - Lam sach cap tram (440.012 dong, QCVN 05:2023)"]
-        C_PROV["silver/tedp_province/ - Dong bo luoi gio 11 tinh (280.632 dong = 11 x 25.512 gio)"]
+        C_STATION["silver/tedp_station/ - Lam sach cap tram (QCVN 05:2023)"]
+        C_PROV["silver/tedp_province/ - Dong bo luoi gio 11 tinh (240.768 dong = 11 x 21.888 gio, 01/2024-06/2026)"]
         C_WEA["silver/weather_province/ - 8 bien khi tuong ERA5 dong bo theo gio va tinh"]
         MEMBERS["province_station_members_4y.csv - Metadata 17 tram thanh vien hop le"]
     end
 
-    subgraph Gold_Layer ["4. Gold Layer (Atmospheric Feature Store Parquet)"]
-        G_FEAT["gold/global_ann_features/ - 280.104 dong x 52 cot (49 dac trung + target y)"]
+    subgraph Gold_Layer ["4. Gold Layer (Atmospheric Feature Store Parquet — 70 cot Catalyst)"]
+        G_FEAT["gold/global_ann_features/ - 240.240 dong x 70 cot (Snappy INT64 TIMESTAMP_MICROS, 1 file/tinh + In-Flight DQ Observation)"]
     end
 
-    subgraph Serving_Layer ["5. Serving & Inference Layer"]
-        M_WEIGHTS["output/global_ann_4y/best_ann_model.pt - Trong so Global ANN"]
-        FC_WEA["du_bao/openmeteo_forecast_next_24h_11provinces.csv - Khi tuong du bao 24h"]
-        FC_BRIDGE["du_bao/openmeteo_weather_bridge_72h_11provinces.csv - Cau noi khi tuong 72h"]
-        PRED_OUT["data_test/du_bao/ha_noi.csv, hcm.csv... - Ket qua du bao 24h toi"]
+    subgraph Serving_Layer ["5. Serving & Inference Layer (Direct Multi-Horizon 1..168h)"]
+        M_WEIGHTS["output/global_ann_4y/best_ann_model.pt - Trong so Global ANN (Residual MLP + 7 Horizon Heads)"]
+        PRED_OUT["data_test/du_bao/*.csv - Du bao truc tiep 1..168h cho 11 tinh (du_bao.py --all-provinces)"]
     end
 
-    subgraph Simulation_Layer ["6. Infrastructure Benchmarking & CloudSim"]
-        SIM_PROF["code/simulation/profile_workload.py - Do tai CPU Process Tree PySpark"]
-        SIM_OUT["output/cloudsim_benchmark/workload_profile.csv - 11 Map Tasks & 3 Tier ANN"]
-        BENCH_IO["output/cloudsim_benchmark/spark_storage_benchmark.csv - Benchmark 1x, 10x, 50x"]
+    subgraph Simulation_Layer ["6. Infrastructure Benchmarking & CloudSim Plus 8.5.7 (9 tinh loi)"]
+        SIM_PROF["work_load.py & measure_storage.py - Do tai CPU PySpark & Storage 1x/10x/50x"]
+        SIM_OUT["workload_profile.csv & storage_benchmark.csv - 9 Map Tasks + ANN_FULL_TRAIN"]
+        SIM_COST["run_cloudsim_benchmark.py & analyze_cloud_costs.py -> cloudsim_results.csv & cost_comparison.csv"]
+        BENCH_IO["code/lakehouse/benchmark_spark_vs_pandas.py -> spark_storage_benchmark.csv"]
     end
 
     S_TEDP -->|"test2.py"| B_PART
@@ -55,10 +53,8 @@ flowchart TD
     S_OM_ARCH -->|"fetch_openmeteo_weather.py"| C_WEA
     C_PROV & C_WEA -->|"spark_feature_engineering.py"| G_FEAT
     G_FEAT -->|"train_global_ann.py"| M_WEIGHTS
-    MEMBERS & S_OM_FC -->|"fetch_forecast_24h.py"| FC_WEA
-    MEMBERS & S_OM_FC -->|"fetch_forecast_24h.py"| FC_BRIDGE
-    M_WEIGHTS & FC_WEA & FC_BRIDGE & C_STATION & C_PROV -->|"du_bao.py"| PRED_OUT
-    C_STATION & C_PROV & G_FEAT & M_WEIGHTS -->|"profile_workload.py"| SIM_OUT
+    M_WEIGHTS & C_PROV & C_WEA -->|"du_bao.py (7 ngay cuoi 06/2026)"| PRED_OUT
+    C_STATION & C_PROV & G_FEAT & M_WEIGHTS -->|"Process Tree CPU & Spark I/O"| SIM_PROF --> SIM_OUT --> SIM_COST
     G_FEAT -->|"benchmark_spark_vs_pandas.py"| BENCH_IO
 ```
 
@@ -141,15 +137,16 @@ Gồm 3 sub-pipeline Spark chạy tuần tự với 0% Pandas dependency:
 * Ghi dữ liệu Parquet nén Snappy phân vùng theo `province_name` tại `lakehouse_storage/silver/tedp_station/` (440.012 dòng).
 
 #### 2.2. Silver Station -> Silver Province & Weather ([`spark_sync_province.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/lakehouse/spark_sync_province.py))
-* Lọc tiêu chí độ phủ: Chỉ giữ các tỉnh có tỷ lệ giờ đo thật PM2.5 >= 80% trong 3 năm -> Chốt **17 trạm thành viên** thuộc **11 tỉnh/thành phố**.
-* Gom nhóm theo mốc giờ và tỉnh: Tính trung bình các trạm có đo thật (KnowAir spatial aggregation pattern).
-* Sinh lưới thời gian liên tục 25.512 giờ (từ 11/12/2023 đến 07/11/2026) cho từng tỉnh và nội suy hai chiều hoàn toàn bằng Spark Catalyst Window.
-* Ghi dữ liệu Parquet phân vùng theo 11 tỉnh tại `lakehouse_storage/silver/tedp_province/` (280.632 dòng = 11 x 25.512 giờ) và `lakehouse_storage/silver/weather_province/`.
+* Lọc tiêu chí độ phủ: Chỉ giữ các tỉnh có tỷ lệ giờ đo thật PM2.5 >= 80% -> Chốt **17 trạm thành viên** thuộc **11 tỉnh/thành phố**.
+* Tối ưu DAG PySpark (Gói A): bọc **`F.broadcast(members_meta)`** cho `time_grid.crossJoin(...)` (Broadcast Hash Join không shuffle), gom các biểu thức cửa sổ nội suy hai chiều vào `.select(...)` và bỏ `bucketBy`.
+* Ghi dữ liệu qua **`repartition("province_name").sortWithinPartitions("province_name", "datetime")`** với chuẩn timestamp **`TIMESTAMP_MICROS` (`INT64`)** (đạt `has_min_max=True` bật Parquet Row-Group Min/Max Data Skipping và đúng `1` file Snappy/tỉnh chống Small Files), gắn **Spark 3.5 `Observation` API** (`df.observe(...)`) thu thập chỉ số chất lượng In-Flight không tốn `.count()` phụ.
+* Đầu ra tại `lakehouse_storage/silver/tedp_province/` (`240.768` dòng = 11 × 21.888 giờ) và `lakehouse_storage/silver/weather_province/`.
 
 #### 2.3. Silver Province -> Gold Feature Store ([`spark_feature_engineering.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/lakehouse/spark_feature_engineering.py))
 * Thực hiện phép Inner Join giữa bảng TEDP và bảng Khí tượng theo `(province_name, datetime)`.
-* Trích xuất **49 đặc trưng khí quyển** và nhãn mục tiêu `y = pm25_lead_24h` bằng 100% Catalyst Window (0 UDF).
-* Ghi dữ liệu Gold Parquet nén Snappy phân vùng theo `province_name` tại `lakehouse_storage/gold/global_ann_features/` (280.104 dòng x 52 cột).
+* Tính sẵn toàn bộ **49 đặc trưng gốc + 9 đặc trưng mở rộng** (`blh_mean_24h`, `blh_min_24h`, `wind_mean_24h`, `vent_mean_24h`, `rh_mean_24h`, `rain_hours_24h`, `pm25_lag48`, `day_of_year_sin`, `day_of_year_cos`) cùng nhãn mục tiêu `y` bằng **100% Pure Catalyst Window (`w_order`, `w_fwd24`, 0 UDF)** — loại bỏ hoàn toàn bước tính bù Pandas trong `train_global_ann.py`.
+* Giữ nguyên lọc biên 24 giờ (`240.240` dòng × `70` cột, cho phép đúng `264` giá trị `NULL` ở 24h đầu mỗi tỉnh cho `pm25_lag48`), ghi qua `repartition("province_name").sortWithinPartitions("province_name", "target_time").observe(...)` chuẩn `INT64/TIMESTAMP_MICROS`.
+* [`build_lakehouse_spark.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/lakehouse/build_lakehouse_spark.py) tổng hợp báo cáo In-Flight Data Quality ra [`output/lakehouse_dq_report.txt`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/lakehouse_dq_report.txt) & `.json` và kiểm định **Data Diff 59/59 cột** (`max_abs_diff = 2.21e-6 < 1e-5`) tại [`output/lakehouse_verification_report.txt`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/lakehouse_verification_report.txt).
 
 * **Lệnh chạy master:**
   ```powershell
@@ -161,12 +158,12 @@ Gồm 3 sub-pipeline Spark chạy tuần tự với 0% Pandas dependency:
 ### BƯỚC 3: Đồng bộ dữ liệu khí tượng lịch sử Open-Meteo ERA5
 * **Mã nguồn thực thi:** [`code/crawl_data/fetch_openmeteo_weather.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/crawl_data/fetch_openmeteo_weather.py)
 * **Cơ chế hoạt động:**
-  * Đọc dải thời gian `[t_min, t_max]` thực tế từ dữ liệu tỉnh.
+  * Đọc dải thời gian `[t_min, t_max]` (`2024-01-01 00:00:00` → `2026-06-30 23:00:00`) từ dữ liệu tỉnh.
   * Gửi request theo khối thời gian (`CHUNK_DAYS = 366`) tới Open-Meteo Historical Weather API theo tọa độ trọng tâm của từng tỉnh.
-  * Tự động bù các giờ cuối của ERA5 bằng Historical Forecast API (nếu có gap ngắn).
+  * Tự động bù các giờ cuối của ERA5 bằng Historical Forecast API (nếu có gap ngắn) và điền `boundary_layer_height` từ `fill_era5_blh_cds.py`.
   * Đồng bộ 1-1 về mặt timestamp và vị trí địa lý với file TEDP.
 * **Đầu ra chính:**
-  * [`data_test/weather_openmeteo_province_4y.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/weather_openmeteo_province_4y.csv) (280.632 dòng, đủ 8 biến khí tượng).
+  * [`data_test/weather_openmeteo_province_4y.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/weather_openmeteo_province_4y.csv) (240.768 dòng = 11 tỉnh x 21.888 giờ, đủ 8 biến khí tượng).
 * **Lệnh chạy:**
   ```powershell
   python code/crawl_data/fetch_openmeteo_weather.py
@@ -174,76 +171,62 @@ Gồm 3 sub-pipeline Spark chạy tuần tự với 0% Pandas dependency:
 
 ---
 
-### BƯỚC 4: Thu thập dự báo thời tiết 24h tới và cầu nối khí tượng 72h
-* **Mã nguồn thực thi:** [`code/crawl_data/fetch_forecast_24h.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/crawl_data/fetch_forecast_24h.py)
-* **Cơ chế hoạt động:**
-  * Đọc danh sách 17 trạm thành viên từ `province_station_members_4y.csv`.
-  * Gọi Open-Meteo Forecast API với tham số `past_days=2` và `forecast_days=2` (`wind_speed_unit="ms"`).
-  * Gom trung bình theo tỉnh: vừa tạo file dự báo 24h tới, vừa tạo file cầu nối 72h để lấp kín dữ liệu thời tiết thực tế của hôm qua và hôm nay.
-* **Đầu ra chính:**
-  * Dự báo 24h tới: [`data_test/du_bao/openmeteo_forecast_next_24h_11provinces.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/du_bao/openmeteo_forecast_next_24h_11provinces.csv) (275 dòng = 25 mốc giờ x 11 tỉnh).
-  * Cầu nối thời tiết 72h: [`data_test/du_bao/openmeteo_weather_bridge_72h_11provinces.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/data_test/du_bao/openmeteo_weather_bridge_72h_11provinces.csv).
-* **Lệnh chạy:**
-  ```powershell
-  python code/crawl_data/fetch_forecast_24h.py
-  ```
-
----
-
-### BƯỚC 5: Huấn luyện Global ANN và Thực thi suy luận dự báo 24h tới
+### BƯỚC 4: Huấn luyện Global ANN (39 đặc trưng + Direct Multi-Horizon) và Dự báo 168 giờ
 * **Mã nguồn thực thi:**
   * Huấn luyện: [`code/training/train_global_ann.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/train_global_ann.py)
-  * Dự báo: [`code/training/du_bao.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/du_bao.py)
+  * Suy luận dự báo: [`code/training/du_bao.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/du_bao.py)
 
-#### 5.1. Huấn luyện Spatio-Temporal Global ANN
-* Đọc trực tiếp tầng Gold Parquet với kỹ thuật Partition Pruning.
-* Huấn luyện mạng nơ-ron không gian - thời gian tích hợp tầng **Cross-Province Spatial Attention** (ma trận 11x11 biểu diễn mức độ tương tác ô nhiễm xuyên tỉnh).
-* Đạt kết quả Test RMSE = 17,68 (cải thiện +16,50% so với mô hình Baseline 21,17).
-* Lưu checkpoint trọng số tối ưu tại `output/global_ann_4y/best_ann_model.pt`.
+#### 4.1. Huấn luyện Global ANN (Residual MLP + Peak-Weighted Wrapped Huber + Direct Multi-Horizon)
+* Đọc trực tiếp tầng Gold Parquet (`280.104` dòng → `279.576` mẫu sau `pm25_lag48`), lọc đa cộng tuyến còn **39 đặc trưng sạch** (kèm **6 tích phân quỹ đạo thời tiết 24h**: `blh_mean_24h`, `blh_min_24h`, `wind_mean_24h`, `vent_mean_24h`, `rh_mean_24h`, `rain_hours_24h`).
+* Tự động khử nhiễm bẩn các đoạn nối thẳng dài (`> 6h`) bằng **Met-Diurnal Imputation** (fit duy nhất trên 70% Train) và loại `4,455` nhãn nội suy (`is_inserted == 1`) khỏi hàm loss.
+* Chia **70% Train (`195.701`) / 10% Val (`27.951`) / 20% Test (`55.924`)** theo trục thời gian (`Zero Data Leakage`).
+* Huấn luyện **Pha 2 (`+24h`)** bằng Residual MLP (`hidden_dim=64`, `n_layers=3`, `dropout=0.20`, `station_embedding=8`) với **Peak-Weighted Asymmetric Wrapped Huber Loss (`station_year`)** (`huber_delta=30.0`, `peak_threshold=50.0`, `peak_alpha=0.60`, `peak_beta=0.35`), đạt **`Val RMSE = 24.12`** (`R² = 0.672`), **`Test RMSE = 17.14`** (`+18.54%`, vượt Baseline **`11/11` tỉnh**).
+* Huấn luyện **Pha 2B (`Telescoping Direct Multi-Horizon`)** cho Ngày 1..7 (`+24h .. +168h`), giảm sai số từ `+18.54%` (Ngày 1) đến **`+31.80%`** (Ngày 7: `20.65` vs Baseline `30.28`).
+* Lưu checkpoint tại `output/global_ann_4y/best_ann_model.pt`, báo cáo `metrics.json`, `predictions.csv`, bảng đóng góp đặc trưng và `plots/learning_curve.png`.
 * **Lệnh chạy:**
   ```powershell
-  python code/training/train_global_ann.py --no-tune
+  # Chạy huấn luyện chốt (mặc định dùng DEFAULT_BEST_CONFIG, thêm --tune nếu muốn chạy Optuna HPO)
+  C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/train_global_ann.py
   ```
 
-#### 5.2. Chạy suy luận dự báo 24 giờ tới (Inference Serving)
-Tích hợp **Cơ chế tự phục hồi đa tầng (Multi-Pass Diurnal Bridge + Autoregressive Rollout)**:
-1. Nạp bổ sung các giờ đo thật trong ngày lẻ gần nhất từ `silver/tedp_station`.
-2. Áp dụng vòng lặp đa lượt (Multi-pass diurnal `while` loop) kết hợp file cầu nối 72h để lấp đầy các khoảng trống lịch sử.
-3. Chạy mô hình ANN tự hồi quy (Autoregressive Rollout) tạo giá trị bù cho từng bước nhảy 24h.
-4. Đảm bảo kết quả dự báo xuất ra **25/25 mốc giờ đầy đủ số liệu, 100% không bị NaN**.
+#### 4.2. Chạy suy luận dự báo Direct Multi-Horizon 1 → 168 giờ (Inference Serving)
+Tầng dự báo [`du_bao.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/training/du_bao.py) đọc trực tiếp từ tầng Silver Parquet (`silver/tedp_province` và `silver/weather_province`) và suy luận **trực tiếp 7 tầm nhìn (1 → 168 giờ, không cuốn chiếu đệ quy)**:
+1. Chỉ sử dụng quan trắc ô nhiễm thật `<= forecast_origin` (xóa sạch nhãn thực đo sau mốc xuất phát).
+2. Kết hợp trạng thái ô nhiễm gốc với khí tượng từng ngày đích (Ngày 1..7) qua 39 đặc trưng chuẩn hóa bằng đúng `StandardScaler` lưu trong checkpoint.
+3. Xuất kết quả **168/168 mốc giờ (7 ngày × 24 giờ), `0` NaN** cho từng tỉnh hoặc đồng loạt cả 11 tỉnh.
 
-* **Lệnh chạy dự báo:**
+* **Lệnh chạy suy luận dự báo:**
   ```powershell
-  # Dự báo cho Hà Nội:
-  python code/training/du_bao.py --province "Hà Nội"
+  # Dự báo 168 giờ cho toàn bộ 11 tỉnh thành bằng 1 lệnh:
+  C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/du_bao.py --all-provinces
 
-  # Dự báo cho TP.HCM:
-  python code/training/du_bao.py --province "HCM"
-
-  # Dự báo cho Đà Nẵng:
-  python code/training/du_bao.py --province "Đà Nẵng"
+  # Hoặc dự báo riêng cho 1 tỉnh (ví dụ Hà Nội):
+  C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/du_bao.py --province "Hà Nội"
   ```
-* **Đầu ra:** File CSV chi tiết tại `data_test/du_bao/<ten_tinh>.csv` gồm: `forecast_datetime`, `horizon_hour`, `pm25_pred_ann`, `pm25_baseline_24h`, `air_quality_level` và các chỉ số vi khí hậu.
+* **Đầu ra:** 11 tệp CSV chi tiết (`168` dòng/tỉnh) tại `data_test/du_bao/<ten_tinh>.csv` gồm: `forecast_datetime`, `horizon_hour`, `forecast_mode` (`Direct_MultiHorizon_1_to_168h`), `pm25_actual`, `pm25_pred_ann`, `pm25_baseline_24h`, `air_quality_level` và các chỉ số vi khí hậu.
 
 ---
 
-### BƯỚC 6: Đo tải tính toán thực nghiệm và Mô phỏng hạ tầng CloudSim
+### BƯỚC 5: Đo tải tính toán thực nghiệm và Mô phỏng hạ tầng CloudSim Plus 8.5.7
 * **Mã nguồn thực thi:**
-  * Profiling tải: [`code/simulation/profile_workload.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/simulation/profile_workload.py)
-  * Benchmark I/O đa tỷ lệ: [`code/simulation/benchmark_spark_vs_pandas.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/simulation/benchmark_spark_vs_pandas.py)
+  * Đo tải CPU & RAM thực nghiệm: [`work_load.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/work_load.py)
+  * Đo lưu trữ & thông lượng Spark (CSV vs. Parquet, 1x/10x/50x): [`code/simulation/measure_storage.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/simulation/measure_storage.py)
+  * Mô phỏng cụm VM trên CloudSim Plus 8.5.7: [`code/simulation/run_cloudsim_benchmark.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/simulation/run_cloudsim_benchmark.py) (gọi container Maven/JDK trong [`code/simulation/run_cloudsim_plus.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/simulation/run_cloudsim_plus.py))
+  * Tổng hợp chi phí Compute, Storage & Network (GCP): [`code/simulation/analyze_cloud_costs.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/simulation/analyze_cloud_costs.py)
+  * Benchmark phụ trợ Spark vs. Pandas: [`code/lakehouse/benchmark_spark_vs_pandas.py`](file:///d:/năm%204/big%20data/Final_Project_Plan/code/lakehouse/benchmark_spark_vs_pandas.py)
 
-#### 6.1. Đo tải CPU Process Tree PySpark
-* Sử dụng `psutil` theo dõi toàn bộ cây tiến trình (Python Driver process + JVM Spark Executor child processes).
-* Đo tải thực tế khi Spark Catalyst xử lý song song trên 11 Map Tasks (tương ứng 11 phân vùng tỉnh).
-* Bóc tách 3 kịch bản tải tính toán Deep Learning:
-  * `ANN_FULL_TRAIN`: Huấn luyện toàn bộ từ đầu (50 epochs).
-  * `ANN_WARM_START`: Cập nhật định kỳ mô hình từ checkpoint (10 epochs).
-  * `ANN_INFERENCE`: Suy luận dự báo thời gian thực.
-* Quy đổi sang chiều dài chỉ lệnh máy ảo (Million Instructions - MI) và xuất file [`output/cloudsim_benchmark/workload_profile.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/workload_profile.csv).
+> [!NOTE]
+> **Phạm vi dữ liệu CloudSim Plus (9 tỉnh lõi):** Bộ benchmark & mô phỏng CloudSim trong `code/simulation/` được thực hiện trên **9 phân vùng tỉnh lõi** (`Bắc Ninh`, `Gia Lai`, `HCM`, `Hà Nội`, `Hưng Yên`, `Hải Phòng`, `Ninh Bình`, `Quảng Ngãi`, `Đà Nẵng`) trước khi bổ sung thêm `Lâm Đồng` và `Tây Ninh` vào pipeline Lakehouse/ANN 11 tỉnh. Chi tiết giả định mô phỏng xem tại [`docs/cloudsim_benchmark.md`](file:///d:/năm%204/big%20data/Final_Project_Plan/docs/cloudsim_benchmark.md).
 
-#### 6.2. Benchmark lưu trữ & I/O đa tỷ lệ (Multi-Scale Benchmark)
-* Đo đạc dung lượng lưu trữ, thời gian đọc/ghi giữa CSV truyền thống và Parquet nén Snappy trên các quy mô 1x, 10x, 50x.
-* Kết quả xuất tại [`output/cloudsim_benchmark/spark_storage_benchmark.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/spark_storage_benchmark.csv), chứng minh Parquet tiết kiệm hơn 80% dung lượng đĩa và tăng tốc độ đọc truy vấn hơn 4 lần nhờ Columnar format và Partition Pruning.
+#### 6.1. Đo tải CPU Process Tree PySpark (`work_load.py`)
+* Sử dụng `psutil` theo dõi toàn bộ cây tiến trình (Python Driver + JVM Spark Executor workers) sau 4 lượt Spark warmup để loại bỏ độ trễ khởi tạo JVM/Catalyst.
+* Đo tải thực tế 9 Map Tasks (`MAP_01`..`MAP_09`, giai đoạn `MAP_DATA_PREP`) tương ứng 9 phân vùng tỉnh khi chạy `spark_feature_engineering` + ghi Parquet, và 1 Reduce Task huấn luyện Global ANN (`ANN_FULL_TRAIN`, giai đoạn `REDUCE_ANN_FULL_TRAIN`).
+* Xuất hồ sơ đo thực nghiệm (`measurement_source = measured`) tại [`output/cloudsim_benchmark/workload_profile.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/workload_profile.csv).
+
+#### 6.2. Đo lưu trữ đa quy mô & Mô phỏng CloudSim Plus 8.5.7
+* `measure_storage.py`: đo kích thước lưu trữ và thời gian quét CSV vs. Parquet (Partition Pruning theo tỉnh) bằng chính PySpark trên 3 quy mô `1x`, `10x`, `50x`, xuất [`output/cloudsim_benchmark/storage_benchmark.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/storage_benchmark.csv).
+* `run_cloudsim_benchmark.py`: quy đổi `total_cpu_time_sec` thành Cloudlets (1.000 MIPS/vCPU) và chạy trên CloudSim Plus 8.5.7 cho 3 cấu hình cụm (`single`: 1 VM `e2-standard-2`, `balanced`: 3 VM `e2-standard-4`, `max_parallel`: 9 VM `c2-standard-8`), xuất [`output/cloudsim_benchmark/cloudsim_results.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/cloudsim_results.csv).
+* `analyze_cloud_costs.py`: kết hợp kết quả trên để tính bảng chi phí compute/Run, chi phí biên mỗi phút tiết kiệm, cận trên cross-zone network và vòng đời lưu trữ 14 tháng (Hot Standard / Warm Nearline / Cold Archive) tại [`output/cloudsim_benchmark/cost_comparison.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/cost_comparison.csv) và [`output/cloudsim_benchmark/storage_lifecycle.csv`](file:///d:/năm%204/big%20data/Final_Project_Plan/output/cloudsim_benchmark/storage_lifecycle.csv).
 
 ---
 
@@ -258,29 +241,27 @@ docker run --rm -m 8g --cpus 4 `
   airquality-spark:3.5.1 `
   python3 code/lakehouse/build_lakehouse_spark.py --no-verify-diff
 
-# 2. Huấn luyện Spatio-Temporal Global ANN từ tầng Gold Parquet
+# 2. Huấn luyện Global ANN chốt từ tầng Gold Parquet (mặc định không bật Optuna; thêm --tune nếu cần)
 docker run --rm -m 8g --cpus 4 `
   -v "${PWD}:/workspace" -w /workspace `
   airquality-spark:3.5.1 `
-  python3 code/training/train_global_ann.py --no-tune
+  python3 code/training/train_global_ann.py
 
-# 3. Thu thập dự báo thời tiết và chạy suy luận dự báo 24h tới cho Hà Nội và TP.HCM
+# 3. Chạy suy luận dự báo Direct Multi-Horizon 1..168h cho toàn bộ 11 tỉnh
 docker run --rm -m 8g --cpus 4 `
   -v "${PWD}:/workspace" -w /workspace `
   airquality-spark:3.5.1 `
-  bash -c "python3 code/crawl_data/fetch_forecast_24h.py && python3 code/training/du_bao.py --province 'Hà Nội' && python3 code/training/du_bao.py --province 'HCM'"
+  python3 code/training/du_bao.py --all-provinces
 
-# 4. Đo tải CPU Process Tree PySpark & sinh file cấu hình CloudSim
+# 4. Đo tải CPU PySpark & Storage benchmark (9 tỉnh lõi) trong Docker
 docker run --rm -m 8g --cpus 4 `
   -v "${PWD}:/workspace" -w /workspace `
   airquality-spark:3.5.1 `
-  python3 code/simulation/profile_workload.py
+  bash -c "python3 work_load.py --epochs 250 && python3 code/simulation/measure_storage.py"
 
-# 5. Chạy benchmark lưu trữ và thông lượng I/O đa quy mô (1x, 10x, 50x)
-docker run --rm -m 8g --cpus 4 `
-  -v "${PWD}:/workspace" -w /workspace `
-  airquality-spark:3.5.1 `
-  python3 code/simulation/benchmark_spark_vs_pandas.py
+# 5. Chạy mô phỏng CloudSim Plus 8.5.7 (Maven/JDK container) & phân tích chi phí GCP
+python code/simulation/run_cloudsim_benchmark.py
+python code/simulation/analyze_cloud_costs.py
 ```
 
 ---
@@ -295,7 +276,9 @@ Nhằm đảm bảo 4 thành viên phối hợp trơn tru và không xảy ra xu
 | **Silver Station** | `lakehouse_storage/silver/tedp_station/` | Parquet | `station_id`, `province_name`, `datetime`, `pm25`, `pm10`, `aqi`, `*_imputed` | `province_name` | Member 1 (Infra / Data Eng) |
 | **Silver Province** | `lakehouse_storage/silver/tedp_province/` | Parquet | `province_name`, `datetime`, `pm25`, `pm10`, `aqi`, `latitude`, `longitude` | `province_name` | Member 2 (Processing / ETL) |
 | **Silver Weather** | `lakehouse_storage/silver/weather_province/` | Parquet | `province_name`, `datetime`, 8 biến khí tượng ERA5 | `province_name` | Member 2 (Processing / ETL) |
-| **Gold Feature Store**| `lakehouse_storage/gold/global_ann_features/` | Parquet | `province_name`, `datetime`, 49 features khí quyển, `pm25_lead_24h` | `province_name` | Member 2 & Member 3 |
-| **Deep Learning** | `output/global_ann_4y/best_ann_model.pt` | PyTorch | Trọng số mạng nơ-ron đa tầng + Spatial Attention Matrix (11x11) | None | Member 3 (ML / Advanced Analytics) |
-| **Real-time Serving**| `data_test/du_bao/<province>.csv` | CSV | `forecast_datetime`, `pm25_pred_ann`, `pm25_baseline_24h`, `air_quality_level` | None | Member 4 (Serving / Integration) |
-| **Cloud Simulation** | `output/cloudsim_benchmark/workload_profile.csv` | CSV | `task_name`, `stage`, `elapsed_sec`, `cpu_time_sec`, `cpu_pct`, `cloudlet_length_mi` | None | Member 1 (Infra Lead) |
+| **Gold Feature Store**| `lakehouse_storage/gold/global_ann_features/` | Parquet (`INT64/TIMESTAMP_MICROS`) | `province_name`, `target_time`, 70 cột (49 gốc + 9 Catalyst mới + `y` + metadata) | `province_name` (1 file/tỉnh đã sắp xếp) | Member 2 & Member 3 |
+| **In-Flight DQ Audit** | `output/lakehouse_dq_report.txt` & `.json` | TXT / JSON | Báo cáo kiểm toán chất lượng dữ liệu thu qua Spark 3.5 `Observation` API (0 lượt `.count()` phụ) | None | Member 2 (Processing / ETL) |
+| **Deep Learning** | `output/global_ann_4y/best_ann_model.pt` | PyTorch | Trọng số Global ANN (Residual MLP + 7 Direct Multi-Horizon Heads + Scaler) | None | Member 3 (ML / Advanced Analytics) |
+| **Multi-Horizon Serving**| `data_test/du_bao/<province>.csv` | CSV | `forecast_datetime`, `horizon_hour`, `forecast_mode`, `pm25_pred_ann`, `pm25_baseline_24h`, `air_quality_level` | None | Member 4 (Serving / Integration) |
+| **Cloud Profiling** | `output/cloudsim_benchmark/workload_profile.csv` | CSV | `task_id`, `task_stage`, `province_name`, `wall_time_sec`, `total_cpu_time_sec`, `selected_provinces` | None (9 tỉnh lõi) | Member 1 (Infra Lead) |
+| **CloudSim & Cost** | `output/cloudsim_benchmark/cost_comparison.csv` | CSV | `scale`, `config`, `makespan_sec`, `compute_usd_per_run`, `steady_storage_usd_per_month` | None (9 tỉnh lõi) | Member 1 (Infra Lead) |

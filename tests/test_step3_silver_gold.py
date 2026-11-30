@@ -162,26 +162,49 @@ class TestStep3SilverToGold:
 
         # Check cutoff filter
         cutoff_dt = pd.to_datetime(CUTOFF_FILTER_TIMESTAMP)
-        df_filtered = df_gold[pd.to_datetime(df_gold[time_col]) <= cutoff_dt]
+        ts_series = pd.to_datetime(df_gold[time_col])
+        if getattr(ts_series.dt, "tz", None) is not None:
+            ts_series = ts_series.dt.tz_convert("UTC").dt.tz_localize(None)
+        df_filtered = df_gold[ts_series <= cutoff_dt]
         assert len(df_filtered) == EXPECTED_GOLD_ROWS_FILTERED, (
             f"Filtered Gold dataset (cutoff <= {CUTOFF_FILTER_TIMESTAMP}) has {len(df_filtered)} rows, "
             f"expected exactly {EXPECTED_GOLD_ROWS_FILTERED}."
         )
 
     def test_gold_features_zero_nans(self, ground_truth_49_features):
-        """Verifies exactly 0 NaNs / Nulls across all 49 atmospheric features and label y."""
+        """Verifies pm25_lag48 has 264 head NaNs (24h/province) and 0 NaNs across all other 58 Gold columns."""
         assert GOLD_FEATURES_DIR.exists(), (
             f"Gold features directory not found: {GOLD_FEATURES_DIR}."
         )
 
-        cols_to_check = ground_truth_49_features + ["y"]
-        df_gold = pd.read_parquet(GOLD_FEATURES_DIR, columns=cols_to_check)
+        extra_9 = [
+            "blh_mean_24h", "blh_min_24h", "wind_mean_24h", "vent_mean_24h",
+            "rh_mean_24h", "rain_hours_24h", "pm25_lag48", "day_of_year_sin", "day_of_year_cos",
+        ]
+        cols_to_check = list(dict.fromkeys(ground_truth_49_features + extra_9 + ["y"]))
+        df_gold = pd.read_parquet(GOLD_FEATURES_DIR, columns=["province_name", "target_time"] + cols_to_check)
+        df_gold["province_name"] = df_gold["province_name"].astype(str)
+        ts_target = pd.to_datetime(df_gold["target_time"])
+        if getattr(ts_target.dt, "tz", None) is not None:
+            ts_target = ts_target.dt.tz_convert("UTC").dt.tz_localize(None)
+        df_gold["target_time"] = ts_target
+        df_gold = df_gold.sort_values(["province_name", "target_time"]).reset_index(drop=True)
 
+        row_in_prov = df_gold.groupby("province_name", sort=False).cumcount().to_numpy()
         for col in cols_to_check:
-            nan_count = int(df_gold[col].isna().sum())
-            assert nan_count == 0, (
-                f"Feature '{col}' contains {nan_count} unexpected NaN values in Gold dataset."
-            )
+            nan_mask = df_gold[col].isna().to_numpy()
+            nan_count = int(nan_mask.sum())
+            if col == "pm25_lag48":
+                assert nan_count == 24 * EXPECTED_PROVINCE_COUNT, (
+                    f"Feature 'pm25_lag48' has {nan_count} NaNs, expected {24 * EXPECTED_PROVINCE_COUNT}."
+                )
+                assert np.array_equal(nan_mask, row_in_prov < 24), (
+                    "pm25_lag48 NaNs must occur strictly in the first 24 Gold hours of each province."
+                )
+            else:
+                assert nan_count == 0, (
+                    f"Feature '{col}' contains {nan_count} unexpected NaN values in Gold dataset."
+                )
 
     def test_gold_features_numerical_tolerance_vs_pandas(self, ground_truth_49_features):
         """Verifies maximum absolute difference for continuous features vs Pandas baseline is < 1e-5."""

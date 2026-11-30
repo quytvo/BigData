@@ -192,6 +192,14 @@ def metrics(y_true, y_pred):
 # 1. NẠP DỮ LIỆU + LỌC TỈNH THEO NGƯỠNG
 # ============================================================
 
+def _to_naive_utc(series: pd.Series) -> pd.Series:
+    """Chuẩn hóa cột thời gian Parquet (tz-aware UTC hoặc tz-naive) về tz-naive UTC."""
+    s = pd.to_datetime(series)
+    if getattr(s.dt, "tz", None) is not None:
+        s = s.dt.tz_convert("UTC").dt.tz_localize(None)
+    return s
+
+
 def load_merged(province_name: Optional[str] = None, use_parquet: bool = True) -> pd.DataFrame:
     """Nạp TEDP + thời tiết rồi ghép theo (station_code, datetime).
 
@@ -230,9 +238,9 @@ def load_merged(province_name: Optional[str] = None, use_parquet: bool = True) -
             if "station_code" in weather.columns:
                 weather["station_code"] = weather["station_code"].astype(str)
             if "datetime" in tedp.columns:
-                tedp["datetime"] = pd.to_datetime(tedp["datetime"])
+                tedp["datetime"] = _to_naive_utc(tedp["datetime"])
             if "datetime" in weather.columns:
-                weather["datetime"] = pd.to_datetime(weather["datetime"])
+                weather["datetime"] = _to_naive_utc(weather["datetime"])
 
             df = tedp.merge(weather, on=["station_code", "datetime"], how="left", validate="1:1")
 
