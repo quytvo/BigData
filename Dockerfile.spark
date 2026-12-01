@@ -1,4 +1,4 @@
-# Dockerfile.spark - Apache Spark 3.5.1 Container for Air Quality Medallion Lakehouse
+# Dockerfile.spark - Apache Spark 3.5.1 + Delta Lake 3.2.0 Container for Air Quality Medallion Lakehouse
 # Base image: Official Apache Spark 3.5.1 with Python 3
 FROM apache/spark:3.5.1-python3
 
@@ -33,6 +33,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm 
 
 # Install NetCDF4/ERA5 & async ingestion packages (separate layer to reuse heavy ML cache)
 RUN pip install --no-cache-dir cdsapi netCDF4 xarray aiohttp
+
+# Install Delta Lake 3.2.0 (using native Spark 3.5.1 in /opt/spark/python) + deltalake reader + pre-baked JVM JARs
+RUN pip install --no-cache-dir --no-deps "delta-spark==3.2.0" && \
+    pip install --no-cache-dir "deltalake<0.23" importlib_metadata && \
+    python3 -c "import urllib.request; \
+      jars = [ \
+        ('https://repo1.maven.org/maven2/io/delta/delta-spark_2.12/3.2.0/delta-spark_2.12-3.2.0.jar', '/opt/spark/jars/delta-spark_2.12-3.2.0.jar'), \
+        ('https://repo1.maven.org/maven2/io/delta/delta-storage/3.2.0/delta-storage-3.2.0.jar', '/opt/spark/jars/delta-storage-3.2.0.jar'), \
+      ]; \
+      [urllib.request.urlretrieve(u, p) for u, p in jars]"
 
 # Set container working directory to project workspace mount
 WORKDIR /workspace

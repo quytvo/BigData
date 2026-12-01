@@ -113,6 +113,14 @@ def read_profile(path: Path) -> tuple[list[Task], float]:
     return tasks, ann_cpu
 
 
+def lakehouse_format_key(table: dict[tuple[str, str], dict], scale: str) -> str:
+    """Resolve the active Lakehouse storage format key ('delta lake', 'delta', or 'parquet')."""
+    for candidate in ("delta lake", "delta", "parquet"):
+        if (scale, candidate) in table:
+            return candidate
+    raise ValueError(f"Missing Lakehouse storage benchmark row (Delta Lake or Parquet) for scale {scale}")
+
+
 def read_storage(path: Path, provinces: set[str], expected_rows: int | None = None) -> dict[tuple[str, str], dict]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -126,7 +134,8 @@ def read_storage(path: Path, provinces: set[str], expected_rows: int | None = No
         raise ValueError("Storage query measurements must target one of the selected provinces")
     table = {(r["scale"], r["format"].lower()): r for r in rows}
     for scale in ("1x", "10x", "50x"):
-        for fmt in ("csv", "parquet"):
+        lh_fmt = lakehouse_format_key(table, scale)
+        for fmt in ("csv", lh_fmt):
             if (scale, fmt) not in table:
                 raise ValueError(f"Missing storage benchmark row: {scale} {fmt}")
             if expected_rows is not None:
@@ -172,7 +181,7 @@ def run(profile: Path, storage: Path, output: Path, network_mbps: float,
         for key in CONFIG_ORDER:
             sku, cores, ram_gb, usd_hour, _ = VM[key]
             n_vms = vm_count_for(key, len(tasks))
-            fmt = "parquet"
+            fmt = lakehouse_format_key(io, scale_name)
             row = io[(scale_name, fmt)]
             query_sec = positive(row, "query_1prov_latency_ms") / 1000.0
             scanned_mb = positive(row, "bytes_scanned_mb")

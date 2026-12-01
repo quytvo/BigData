@@ -366,8 +366,11 @@ def load_features_dataset(
     if not parquet_dir.exists():
         raise FileNotFoundError(f"Không tìm thấy Gold Parquet Lakehouse tại: {parquet_dir}")
 
-    print(f"[*] Nạp dữ liệu từ Gold Parquet ({parquet_dir})...")
-    import pyarrow.dataset as ds_pa
+    print(f"[*] Nạp dữ liệu từ Gold Lakehouse ({parquet_dir})...")
+    lakehouse_dir = str(Path(__file__).resolve().parents[1] / "lakehouse")
+    if lakehouse_dir not in sys.path:
+        sys.path.insert(0, lakehouse_dir)
+    from delta_io import get_lakehouse_schema_names, read_lakehouse_pandas
 
     raw_continuous_cols = (
         [f"pm25_lag{l}" for l in PM25_LAGS]
@@ -396,13 +399,13 @@ def load_features_dataset(
         "station_id", "station_code", "station_name", "province_id",
         "province_name", "latitude", "longitude", "station_idx",
     ]
-    # Kiểm tra schema Parquet qua PyArrow metadata trước khi Projection Pushdown (bảo toàn ValueError khi thiếu cột)
-    pa_schema_cols = set(ds_pa.dataset(str(parquet_dir), format="parquet", partitioning="hive").schema.names)
+    # Kiểm tra schema Delta/Parquet qua snapshot metadata trước khi Projection Pushdown
+    pa_schema_cols = get_lakehouse_schema_names(parquet_dir)
     missing_precomputed = [c for c in required_precomputed_cols if c not in pa_schema_cols]
     if missing_precomputed:
         raise ValueError(
-            f"Gold Parquet table tại {parquet_dir} thiếu các cột tính sẵn trên Catalyst Gold: {missing_precomputed}. "
-            "Hãy build lại Gold Parquet bằng `code/lakehouse/build_lakehouse_spark.py`."
+            f"Gold Lakehouse table tại {parquet_dir} thiếu các cột tính sẵn trên Catalyst Gold: {missing_precomputed}. "
+            "Hãy build lại Gold bằng `code/lakehouse/build_lakehouse_spark.py`."
         )
 
     projected_cols = list(dict.fromkeys(meta_cols + ["origin_time", "target_time", "y"] + all_feature_cols))
@@ -411,7 +414,7 @@ def load_features_dataset(
     cols_to_read = [c for c in projected_cols if c in pa_schema_cols]
 
     parquet_filters = [("province_name", "in", provinces)] if provinces is not None else None
-    feats = pd.read_parquet(parquet_dir, columns=cols_to_read, filters=parquet_filters)
+    feats = read_lakehouse_pandas(parquet_dir, columns=cols_to_read, filters=parquet_filters)
 
     for col in ("province_name", "station_code", "station_id"):
         if col in feats.columns:

@@ -245,6 +245,10 @@ def get_spark_session(
         .config("spark.sql.parquet.compression.codec", "snappy")
         .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
         .config("spark.sql.parquet.mergeSchema", "false")
+        # Delta Lake 3.2.0 ACID transaction log & catalog extensions
+        .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+        .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+        .config("spark.databricks.delta.retentionDurationCheck.enabled", "false")
         # Web UI
         .config("spark.ui.port", "4040")
         .config("spark.ui.enabled", "true")

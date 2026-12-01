@@ -116,8 +116,15 @@ def analyze(storage_path: Path, simulation_path: Path, profile_path: Path,
     comparison: list[dict] = []
     lifecycle: list[dict] = []
     for scale, factor in SCALES.items():
-        parquet = indexed_storage[(scale, "parquet")]
-        # Silver TEDP uses the physically measured Parquet table. Weather and
+        lh_fmt_key = next(
+            (k for k in ("delta lake", "delta", "parquet") if (scale, k) in indexed_storage),
+            None,
+        )
+        if lh_fmt_key is None:
+            raise ValueError(f"Missing Lakehouse storage benchmark row for scale {scale}")
+        lh_fmt_label = "Delta Lake" if "delta" in lh_fmt_key else "Parquet"
+        parquet = indexed_storage[(scale, lh_fmt_key)]
+        # Silver TEDP uses the physically measured Delta Lake table. Weather and
         # Gold are actual 1x bytes, linearly sized for hypothetical 10x/50x.
         silver_tedp_mb = number(parquet, "storage_size_mb")
         silver_weather_mb = weather_mb * factor
@@ -134,7 +141,7 @@ def analyze(storage_path: Path, simulation_path: Path, profile_path: Path,
             dict(scale=scale, layer="Silver+Gold", class_name="Hot Standard",
                  size_gb=round(hot_gb, 6), rate_usd_gb_month=HOT,
                  months=14, cost_usd=round(14 * hot_month, 8),
-                 size_basis="measured TEDP Parquet; 1x weather/Gold bytes scaled"),
+                 size_basis=f"measured TEDP {lh_fmt_label}; 1x weather/Gold bytes scaled"),
             dict(scale=scale, layer="Bronze raw", class_name="Warm Nearline",
                  size_gb=round(bronze_gb, 6), rate_usd_gb_month=WARM,
                  months=1, cost_usd=round(warm_month, 8),
@@ -146,11 +153,11 @@ def analyze(storage_path: Path, simulation_path: Path, profile_path: Path,
         ])
         scale_results: dict[str, dict] = {}
         for config in present_configs:
-            expected_fmt = CONFIGS[config]
+            expected_fmt = lh_fmt_label
             sim = indexed_sim[(scale, config)]
-            measured = indexed_storage[(scale, expected_fmt.lower())]
-            if sim["storage_format"].lower() != expected_fmt.lower():
-                raise ValueError(f"Format mismatch for {scale} {config}")
+            measured = indexed_storage[(scale, lh_fmt_key)]
+            if sim["storage_format"].lower() != lh_fmt_key:
+                raise ValueError(f"Format mismatch for {scale} {config}: {sim['storage_format']} vs {lh_fmt_key}")
             scan_mb = number(measured, "bytes_scanned_mb") * n_provinces
             # All province queries read the regional bucket. Same-region GCS to
             # Compute Engine traffic is free. Same-zone VM traffic is free.
@@ -174,9 +181,11 @@ def analyze(storage_path: Path, simulation_path: Path, profile_path: Path,
             # Boot disk (30 GB pd-balanced/VM billed for active VM hours) + GCS Class A/B ops
             vm_hours_billed = compute / number(sim, "price_usd_per_hour")
             boot_disk_usd = vm_hours_billed * (BOOT_DISK_GB * PD_BALANCED_GB_MONTH / HOURS_PER_MONTH)
-            # Class A: 11 province Gold writes + 2 list calls; Class B: 11*2 Silver reads + 11 Gold reads
-            gcs_ops_usd = ((n_provinces + 2) * GCS_CLASS_A_PER_10K / 10000.0
-                           + (3 * n_provinces) * GCS_CLASS_B_PER_10K / 10000.0)
+            # Class A: 11 province Gold writes + _delta_log JSON commits + list calls; Class B: Silver/Gold + _delta_log reads
+            delta_log_class_a = 4 if "delta" in lh_fmt_key else 0
+            delta_log_class_b = 6 if "delta" in lh_fmt_key else 0
+            gcs_ops_usd = ((n_provinces + 2 + delta_log_class_a) * GCS_CLASS_A_PER_10K / 10000.0
+                           + (3 * n_provinces + delta_log_class_b) * GCS_CLASS_B_PER_10K / 10000.0)
             vcpu_eff = sim.get("vcpu_allocation_efficiency_pct", sim["cpu_efficiency_pct"])
             result = dict(
                 scale=scale, config=config, vm_type=sim["vm_type"], vm_count=sim["vm_count"],
@@ -248,8 +257,9 @@ def write_sensitivity_analysis(profile_path: Path, storage_path: Path,
         ))
 
     # 2. 50x parameter sensitivity: boot_sec, cross-zone network, CPU algo 5x, GPU T4 10x (priced)
+    from run_cloudsim_benchmark import lakehouse_format_key
     factor = 50
-    sample = io[("50x", "parquet")]
+    sample = io[("50x", lakehouse_format_key(io, "50x"))]
     query_sec = number(sample, "query_1prov_latency_ms") / 1000.0
     scanned_mb = number(sample, "bytes_scanned_mb")
     sku, cores, _, usd_hour, _ = VM["single"]

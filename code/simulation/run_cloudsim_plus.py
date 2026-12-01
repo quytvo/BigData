@@ -8,7 +8,7 @@ from pathlib import Path
 
 from run_cloudsim_benchmark import (
     CONFIG_NAMES, CONFIG_ORDER, ELASTIC_CONFIGS, ROOT, VM,
-    effective_task_seconds, positive, read_profile_with_wall, read_storage, vm_count_for,
+    effective_task_seconds, lakehouse_format_key, positive, read_profile_with_wall, read_storage, vm_count_for,
 )
 
 OUT = ROOT / "output/cloudsim_benchmark"
@@ -34,7 +34,7 @@ def write_plan(profile: Path, storage: Path, path: Path, network_mbps: float,
             sku, cores, ram_gb, usd_hour, _ = VM[key]
             n_vms = vm_count_for(key, len(tasks))
             elastic = key in ELASTIC_CONFIGS
-            fmt = "parquet"
+            fmt = lakehouse_format_key(io, scale_name)
             sample = io[(scale_name, fmt)]
             io_seconds = positive(sample, "query_1prov_latency_ms") / 1000
             scanned_mb = positive(sample, "bytes_scanned_mb")

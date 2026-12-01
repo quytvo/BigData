@@ -264,9 +264,10 @@ def verify_gold_data_diff(
     logger.info("STARTING AUTOMATED DATA DIFF VERIFICATION (Step 3: Gold Features)")
     logger.info("=" * 70)
 
-    # 1. Read Spark Gold Dataset via PyArrow
+    # 1. Read Spark Gold Dataset via Delta snapshot-safe PyArrow reader
+    from delta_io import read_lakehouse_pandas
     cols_to_read = ["province_name", "target_time", "y"] + CANONICAL_49_FEATURES + GOLD_EXTRA_9_FEATURES
-    df_spark = pd.read_parquet(gold_dir, columns=cols_to_read)
+    df_spark = read_lakehouse_pandas(gold_dir, columns=cols_to_read)
     df_spark["target_time"] = _to_naive_utc(df_spark["target_time"])
 
     if cutoff_target_date:
@@ -408,11 +409,23 @@ def verify_gold_data_diff(
 # PARQUET LAYOUT & IN-FLIGHT OBSERVATION DQ AUDIT REPORTING
 # ------------------------------------------------------------------------------
 def inspect_parquet_layout(table_dir: Path, time_col: str) -> Dict[str, Any]:
-    """Inspects partitioned Parquet layout and verifies intra-file monotonic timestamp ordering."""
-    if not table_dir.exists():
-        return {"exists": False, "partitions": 0, "total_files": 0, "all_sorted": False}
+    """Inspects partitioned Delta/Parquet active snapshot layout and verifies intra-file monotonic timestamp ordering."""
+    from delta_io import active_parquet_files, get_delta_version, is_delta_table
 
+    if not table_dir.exists():
+        return {"exists": False, "is_delta": False, "delta_version": None, "partitions": 0, "total_files": 0, "all_sorted": False}
+
+    delta_flag = is_delta_table(table_dir)
+    delta_ver = get_delta_version(table_dir)
+    active_files = active_parquet_files(table_dir)
     part_dirs = sorted(p for p in table_dir.iterdir() if p.is_dir() and p.name.startswith("province_name="))
+    files_by_part: Dict[str, List[Path]] = {}
+    for af in active_files:
+        for parent in af.parents:
+            if parent.parent == table_dir and parent.name.startswith("province_name="):
+                files_by_part.setdefault(parent.name, []).append(af)
+                break
+
     per_partition: Dict[str, Any] = {}
     total_files = 0
     all_single_file = True
@@ -420,7 +433,7 @@ def inspect_parquet_layout(table_dir: Path, time_col: str) -> Dict[str, Any]:
 
     for pdir in part_dirs:
         prov_name = urllib.parse.unquote(pdir.name.split("=", 1)[1])
-        pq_files = sorted(list(pdir.glob("*.parquet")))
+        pq_files = sorted(files_by_part.get(pdir.name, []))
         file_count = len(pq_files)
         total_files += file_count
         if file_count != 1:
@@ -445,6 +458,8 @@ def inspect_parquet_layout(table_dir: Path, time_col: str) -> Dict[str, Any]:
 
     return {
         "exists": True,
+        "is_delta": delta_flag,
+        "delta_version": delta_ver,
         "table_dir": str(table_dir),
         "time_col": time_col,
         "partitions": len(part_dirs),

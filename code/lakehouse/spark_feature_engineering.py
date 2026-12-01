@@ -279,11 +279,13 @@ def build_gold_features_dataframe(
     DataFrame
         Transformed Gold features DataFrame with 49 canonical + 9 precomputed features + label y (70 cols).
     """
+    from delta_io import spark_read_lakehouse
+
     logger.info("Loading Silver TEDP province dataset from: %s", silver_tedp_dir)
-    df_tedp = spark.read.parquet(str(silver_tedp_dir))
+    df_tedp = spark_read_lakehouse(spark, silver_tedp_dir)
 
     logger.info("Loading Silver Weather province dataset from: %s", silver_weather_dir)
-    df_wea = spark.read.parquet(str(silver_weather_dir))
+    df_wea = spark_read_lakehouse(spark, silver_weather_dir)
     if province_name is not None:
         # Apply partition pruning before the join and window calculations.
         df_tedp = df_tedp.filter(F.col("province_name") == province_name)
@@ -561,7 +563,7 @@ def process_gold_feature_engineering(
     ]
 
     logger.info(
-        "Writing Gold feature dataset to: %s (repartitioned & sorted by province_name, target_time, Snappy compressed)",
+        "Writing Gold feature Delta table to: %s (repartitioned & sorted by province_name, target_time, Snappy compressed)",
         output_dir,
     )
     df_gold_obs = (
@@ -571,9 +573,11 @@ def process_gold_feature_engineering(
     )
     (
         df_gold_obs.write
+        .format("delta")
         .mode("overwrite")
+        .option("overwriteSchema", "true")
         .partitionBy("province_name")
-        .parquet(str(output_dir))
+        .save(str(output_dir))
     )
     gold_dq = serialize_observation_metrics(obs_gold.get)
     export_feature_registry(output_dir=output_dir)
@@ -682,11 +686,16 @@ def export_feature_registry(output_dir: Path, registry_path: Optional[Path] = No
             "source_vintage": vintage,
         })
 
+    from delta_io import get_delta_version
+
     payload = {
-        "schema_version": 1,
-        "feature_version": "gold_v2.0",
+        "schema_version": 2,
+        "feature_version": "gold_v3.0_delta",
+        "table_format": "delta",
+        "delta_version": get_delta_version(Path(output_dir)),
         "source_vintage": "era5_reanalysis_perfect_prognosis_t_plus_24h",
         "gold_parquet_dir": str(output_dir),
+        "gold_delta_dir": str(output_dir),
         "total_gold_columns": 70,
         "total_materialized_features": len(all_58),
         "active_global_ann_features": len(ACTIVE_39_GLOBAL_ANN_FEATURES),
@@ -724,11 +733,13 @@ def rebuild_gold_incremental_province(
     changed_start: str,
     changed_end: str,
 ) -> Dict[str, Any]:
-    """Dependency-aware incremental rebuild for a single province partition using Stage-then-Swap.
+    """Dependency-aware incremental rebuild for a single province partition using Delta ACID replaceWhere.
 
-    Avoids Windows Spark read/write path overlap by staging into a sibling directory,
-    then atomically swapping only the target `province_name=*` partition after Spark closes handles.
+    Atomically replaces only the target `province_name` partition inside `_delta_log`,
+    preserving full Time Travel (`versionAsOf`) and zero OS-level file race conditions.
     """
+    from delta_io import get_delta_version, spark_read_lakehouse
+
     win = compute_affected_gold_window(changed_start, changed_end)
     aff_start = F.to_timestamp(F.lit(win["affected_origin_start"]))
     aff_end = F.to_timestamp(F.lit(win["affected_origin_end"]))
@@ -746,7 +757,7 @@ def rebuild_gold_incremental_province(
     )
 
     df_existing_unaffected = (
-        spark.read.parquet(str(output_dir))
+        spark_read_lakehouse(spark, output_dir)
         .filter(
             (F.col("province_name") == province_name)
             & ((F.col("origin_time") < aff_start) | (F.col("origin_time") > aff_end))
@@ -766,38 +777,25 @@ def rebuild_gold_incremental_province(
         )
     )
 
-    staging_dir = output_dir.parent / f".staging_gold_{uuid.uuid4().hex[:10]}"
-    backup_dir = output_dir.parent / f".backup_gold_{uuid.uuid4().hex[:10]}"
-    try:
-        (
-            df_stage.write
-            .mode("overwrite")
-            .partitionBy("province_name")
-            .parquet(str(staging_dir))
-        )
-        inc_dq = serialize_observation_metrics(obs_inc.get)
+    escaped_prov = province_name.replace("'", "''")
+    (
+        df_stage.write
+        .format("delta")
+        .mode("overwrite")
+        .option("replaceWhere", f"province_name = '{escaped_prov}'")
+        .save(str(output_dir))
+    )
+    inc_dq = serialize_observation_metrics(obs_inc.get)
+    new_ver = get_delta_version(output_dir)
+    export_feature_registry(output_dir=output_dir)
 
-        staged_parts = [p for p in staging_dir.iterdir() if p.is_dir() and p.name.startswith("province_name=")]
-        if len(staged_parts) != 1:
-            raise RuntimeError(f"Expected 1 staged province partition, found: {[p.name for p in staged_parts]}")
-        staged_part = staged_parts[0]
-        target_part = output_dir / staged_part.name
-
-        if target_part.exists():
-            shutil.move(str(target_part), str(backup_dir))
-        try:
-            shutil.move(str(staged_part), str(target_part))
-        except Exception:
-            if backup_dir.exists() and not target_part.exists():
-                shutil.move(str(backup_dir), str(target_part))
-            raise
-    finally:
-        if staging_dir.exists():
-            purge_output_directory(staging_dir)
-        if backup_dir.exists():
-            purge_output_directory(backup_dir)
-
-    return {"province_name": province_name, "window": win, "dq": inc_dq}
+    return {
+        "province_name": province_name,
+        "window": win,
+        "dq": inc_dq,
+        "table_format": "delta",
+        "delta_version": new_ver,
+    }
 
 
 def main() -> None:

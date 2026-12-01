@@ -1,0 +1,355 @@
+================================================================================================
+MULTI-SEED TERMINAL EXECUTION LOG (SEEDS = [42, 123, 2026])
+Started at: 2026-12-01 21:39:22
+Python: C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe
+================================================================================================
+
+################################################################################################
+# RUN 1/3 — RANDOM SEED = 42
+################################################################################################
+
+$ C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/train_global_ann.py --seed 42
+==============================================================================
+MÔ HÌNH GLOBAL ANN (RESIDUAL MLP + DIRECT MULTI-HORIZON) — DỰ BÁO PM2.5
+==============================================================================
+Thiết bị thực thi : cpu (PyTorch 2.5.1+cpu)
+Thư mục lưu đầu ra: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y
+[*] Nạp dữ liệu từ Gold Parquet (D:\năm 4\big data\Final_Project_Plan\lakehouse_storage\gold\global_ann_features)...
+[GIẢI PHÁP 3 - MET-DIURNAL IMPUTATION] Đã thay thế 3,782 giờ nối thẳng dài (>6h) bằng Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Láng giềng (pm25_std24 trong gap phục hồi: 1.88 -> 8.45).
+[THÀNH CÔNG] Đã nạp 239,976 mẫu từ Gold Parquet Lakehouse (Projection Pushdown: 50/70 cột -> 39 đặc trưng).
+[MASK LOSS] Sẽ loại 3,302/167,981 mẫu nội suy (is_inserted == 1) khỏi hàm loss huấn luyện.
+
+--- CHIA TẬP DỮ LIỆU THEO THỜI GIAN (70% TRAIN | 10% VAL | 20% TEST) ---
+Tổng mẫu sử dụng: 239,976 mẫu (39 đặc trưng + Embedding station_id)
+  - Train (70%): 167,981 mẫu (70.0%) | 2024-01-04 00:00:00 -> 2025-10-01 06:00:00
+  - Val   (10%): 23,991 mẫu (10.0%) | 2025-10-01 07:00:00 -> 2025-12-31 03:00:00
+  - Test  (20%): 48,004 mẫu (20.0%) | 2025-12-31 04:00:00 -> 2026-06-30 23:00:00
+
+[CẤU HÌNH HUẤN LUYỆN]: {"hidden_dim": 128, "n_layers": 2, "station_emb_dim": 8, "activation": "gelu", "norm_type": "batchnorm", "dropout": 0.4, "learning_rate": 0.002747252027555541, "weight_decay": 1.58420796888742e-05, "batch_size": 256, "huber_delta": 25.0, "peak_threshold": 50.0, "peak_alpha": 0.1, "peak_beta": 0.3, "wrapped_lr": 0.02, "seed": 42}
+
+==============================================================================
+PHA 2: HUẤN LUYỆN GLOBAL ANN (max_epochs=80, patience=50)
+==============================================================================
+  Epoch 001/080 | Train RMSE:  13.68 | Val RMSE:  17.19 | LR: 5.49e-04 | Gap: 1.26 | o:[7.84e-01,8.02e-01] *BEST*
+  Epoch 010/080 | Train RMSE:  11.48 | Val RMSE:  17.40 | LR: 2.75e-03 | Gap: 1.52 | o:[1.36e-02,3.93e-02]
+  Epoch 020/080 | Train RMSE:  10.98 | Val RMSE:  17.97 | LR: 2.75e-03 | Gap: 1.64 | o:[8.60e-03,4.17e-02]
+  Epoch 030/080 | Train RMSE:  10.69 | Val RMSE:  17.63 | LR: 1.37e-03 | Gap: 1.65 | o:[8.26e-03,4.44e-02]
+  Epoch 040/080 | Train RMSE:  10.46 | Val RMSE:  17.96 | LR: 6.87e-04 | Gap: 1.72 | o:[8.35e-03,4.53e-02]
+  Epoch 050/080 | Train RMSE:  10.23 | Val RMSE:  18.05 | LR: 6.87e-04 | Gap: 1.77 | o:[8.50e-03,4.65e-02]
+  Epoch 052/080 | Train RMSE:  10.20 | Val RMSE:  17.84 | LR: 6.87e-04 | Gap: 1.75 | o:[8.52e-03,4.69e-02]
+
+==============================================================================
+PHA 2B: HUẤN LUYỆN & ĐÁNH GIÁ DIRECT MULTI-HORIZON (NGÀY 1..7: +24H -> +168H)
+==============================================================================
+  Ngày 1 (+ 24h) | Val RMSE:  16.82 | Test Base:  17.58 -> Direct Test RMSE:  14.26 | MAE:  9.01 | Bias: +0.44 | r: 0.784 (+18.88%)
+  Ngày 2 (+ 48h) | Val RMSE:  18.71 | Test Base:  20.51 -> Direct Test RMSE:  15.26 | MAE:  9.83 | Bias: +0.20 | r: 0.747 (+25.59%)
+  Ngày 3 (+ 72h) | Val RMSE:  19.95 | Test Base:  22.83 -> Direct Test RMSE:  16.03 | MAE: 10.37 | Bias: +0.41 | r: 0.716 (+29.80%)
+  Ngày 4 (+ 96h) | Val RMSE:  20.64 | Test Base:  23.86 -> Direct Test RMSE:  16.21 | MAE: 10.56 | Bias: +0.80 | r: 0.710 (+32.07%)
+  Ngày 5 (+120h) | Val RMSE:  20.96 | Test Base:  24.50 -> Direct Test RMSE:  16.50 | MAE: 10.72 | Bias: +1.04 | r: 0.699 (+32.69%)
+  Ngày 6 (+144h) | Val RMSE:  20.54 | Test Base:  23.97 -> Direct Test RMSE:  16.44 | MAE: 10.83 | Bias: +0.79 | r: 0.700 (+31.44%)
+  Ngày 7 (+168h) | Val RMSE:  20.69 | Test Base:  23.87 -> Direct Test RMSE:  16.75 | MAE: 11.01 | Bias: +0.56 | r: 0.685 (+29.84%)
+  -> Quỹ đạo 168h từ 1 gốc duy nhất (11 tỉnh) | Base RMSE:  20.98 -> Direct 168h RMSE:  15.56 | MAE: 11.50 (+25.82%)
+------------------------------------------------------------------------------
+Kết thúc huấn luyện: Early Stopping [Patience]: Val RMSE không cải thiện sau 50 epochs (tốt nhất tại epoch 2: 16.8226)
+Đã khôi phục trọng số tốt nhất tại Epoch 2 (Best Val RMSE = 16.8226)
+
+==============================================================================
+KẾT QUẢ ĐÁNH GIÁ TOÀN CỤC TRÊN TẬP VALIDATION & TEST (70% TRAIN | 10% VAL | 20% TEST)
+==============================================================================
+Mô hình                           RMSE       MAE        R2   So với Baseline
+Val  Baseline (24h)              20.66     12.32     0.484
+Val  Global ANN                  16.73     10.22     0.661
+Test Baseline (24h)              17.58     10.72     0.414
+Test Global ANN (All)            14.28      9.03     0.613          +18.76%
+Test Global ANN (Đo thật)        14.32      9.05     0.602          +18.61%
+
+==============================================================================
+ĐÁNH GIÁ CHI TIẾT THEO TỪNG TỈNH TRÊN TẬP TEST
+==============================================================================
+Tỉnh/Thành    Số mẫu  Base RMSE  Global ANN  Cải thiện    Best Local ML (RMSE)
+Bắc Ninh        4364      23.86       17.32     +27.4%                     N/A
+Gia Lai         4364       8.44        8.01      +5.2%                     N/A
+HCM             4364       6.57        6.17      +6.1%                     N/A
+Hà Nội          4364      18.41       14.04     +23.7%                     N/A
+Hưng Yên        4364      20.54       16.06     +21.8%                     N/A
+Hải Phòng       4364      23.85       19.01     +20.3%                     N/A
+Lâm Đồng        4364      20.58       16.65     +19.1%                     N/A
+Ninh Bình       4364      22.59       17.61     +22.0%                     N/A
+Quảng Ngãi      4364      17.19       17.69      -2.9%                     N/A
+Tây Ninh        4364       9.33        8.05     +13.8%                     N/A
+Đà Nẵng         4364       8.30        7.67      +7.5%                     N/A
+-> Global ANN vượt Baseline tại 10/11 tỉnh thành.
+
+--- TỶ TRỌNG ĐÓNG GÓP THEO NHÓM ĐẶC TRƯNG (%) ---
+  - pm25_lags_and_pollutants_pct       :  70.06%
+  - weather_and_thermodynamics_pct     :  21.37%
+  - time_and_spatial_coords_pct        :   8.57%
+
+==============================================================================
+HOÀN TẤT TRONG 225.7 GIÂY! Kết quả đã lưu tại: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y
+==============================================================================
+
+$ C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/benchmark_baselines.py
+C:\Users\tuf\AppData\Local\Programs\Python\Python311\Lib\site-packages\lightgbm\sklearn.py:1106: LGBMDeprecationWarning: The argument 'eval_set' is deprecated, use 'eval_X' and 'eval_y' instead.
+  eval_set = _validate_eval_set_Xy(eval_set=eval_set, eval_X=eval_X, eval_y=eval_y)
+====================================================================================
+SO SÁNH BENCHMARK CÁC MÔ HÌNH BASELINE VS GLOBAL ANN (70% TRAIN | 10% VAL | 20% TEST)
+====================================================================================
+[*] Nạp dữ liệu từ Gold Parquet (D:\năm 4\big data\Final_Project_Plan\lakehouse_storage\gold\global_ann_features)...
+[GIẢI PHÁP 3 - MET-DIURNAL IMPUTATION] Đã thay thế 3,782 giờ nối thẳng dài (>6h) bằng Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Láng giềng (pm25_std24 trong gap phục hồi: 1.88 -> 8.45).
+[THÀNH CÔNG] Đã nạp 239,976 mẫu từ Gold Parquet Lakehouse (Projection Pushdown: 50/70 cột -> 39 đặc trưng).
+[MASK LOSS] Sẽ loại 3,302/167,981 mẫu nội suy (is_inserted == 1) khỏi hàm loss huấn luyện.
+[1/6] Persistence 24h      | Val=20.66 | Test RMSE=17.58 | MAE=10.72 | R2=0.414
+[2/6] Ridge Regression     | Val=17.58 | Test RMSE=14.74 (+16.15%) | MAE= 9.51 | R2=0.588 | 0.0s
+[3/6] Random Forest        | Val=17.59 | Test RMSE=14.29 (+18.67%) | MAE= 8.92 | R2=0.612 | 23.5s
+[4/6] LightGBM (GBDT)      | Val=17.24 | Test RMSE=14.37 (+18.24%) | MAE= 8.96 | R2=0.608 | 1.4s
+[5/6] Vanilla MLP (MSE)    | Val=17.87 | Test RMSE=14.71 (+16.29%) | MAE= 9.39 | R2=0.589 | 35.3s
+[6/6] Global ANN (Proposed)| Val=16.73 | Test RMSE=14.28 (+18.76%) | MAE= 9.03 | R2=0.613
+
+============================================================================================================
+BẢNG TỔNG HỢP SO SÁNH CÁC MÔ HÌNH TRÊN TẬP TEST (48,004 MẪU | 11 TỈNH | +24H)
+============================================================================================================
+Mô hình                          Val RMSE  Test RMSE     MAE      R2   vs Base  Tỉnh thắng  PeakRec  PeakRMSE
+------------------------------------------------------------------------------------------------------------
+Global ANN (Proposed)               16.73      14.28    9.03   0.613   +18.76%       10/11    62.7%     28.59
+Random Forest (Bagging)             17.59      14.29    8.92   0.612   +18.67%       10/11    55.4%     30.06
+LightGBM (GBDT)                     17.24      14.37    8.96   0.608   +18.24%       10/11    54.5%     30.45
+Vanilla MLP (MSE, No Residual)      17.87      14.71    9.39   0.589   +16.29%        9/11    54.6%     30.70
+Ridge Regression (L2)               17.58      14.74    9.51   0.588   +16.15%        9/11    56.1%     29.69
+Persistence 24h (Naive)             20.66      17.58   10.72   0.414    +0.00%        0/11    63.0%     33.16
+============================================================================================================
+Đã lưu kết quả tại: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y\baseline_comparison.csv
+
+################################################################################################
+# RUN 2/3 — RANDOM SEED = 123
+################################################################################################
+
+$ C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/train_global_ann.py --seed 123
+==============================================================================
+MÔ HÌNH GLOBAL ANN (RESIDUAL MLP + DIRECT MULTI-HORIZON) — DỰ BÁO PM2.5
+==============================================================================
+Thiết bị thực thi : cpu (PyTorch 2.5.1+cpu)
+Thư mục lưu đầu ra: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y
+[*] Nạp dữ liệu từ Gold Parquet (D:\năm 4\big data\Final_Project_Plan\lakehouse_storage\gold\global_ann_features)...
+[GIẢI PHÁP 3 - MET-DIURNAL IMPUTATION] Đã thay thế 3,782 giờ nối thẳng dài (>6h) bằng Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Láng giềng (pm25_std24 trong gap phục hồi: 1.88 -> 8.45).
+[THÀNH CÔNG] Đã nạp 239,976 mẫu từ Gold Parquet Lakehouse (Projection Pushdown: 50/70 cột -> 39 đặc trưng).
+[MASK LOSS] Sẽ loại 3,302/167,981 mẫu nội suy (is_inserted == 1) khỏi hàm loss huấn luyện.
+
+--- CHIA TẬP DỮ LIỆU THEO THỜI GIAN (70% TRAIN | 10% VAL | 20% TEST) ---
+Tổng mẫu sử dụng: 239,976 mẫu (39 đặc trưng + Embedding station_id)
+  - Train (70%): 167,981 mẫu (70.0%) | 2024-01-04 00:00:00 -> 2025-10-01 06:00:00
+  - Val   (10%): 23,991 mẫu (10.0%) | 2025-10-01 07:00:00 -> 2025-12-31 03:00:00
+  - Test  (20%): 48,004 mẫu (20.0%) | 2025-12-31 04:00:00 -> 2026-06-30 23:00:00
+
+[CẤU HÌNH HUẤN LUYỆN]: {"hidden_dim": 128, "n_layers": 2, "station_emb_dim": 8, "activation": "gelu", "norm_type": "batchnorm", "dropout": 0.4, "learning_rate": 0.002747252027555541, "weight_decay": 1.58420796888742e-05, "batch_size": 256, "huber_delta": 25.0, "peak_threshold": 50.0, "peak_alpha": 0.1, "peak_beta": 0.3, "wrapped_lr": 0.02, "seed": 123}
+
+==============================================================================
+PHA 2: HUẤN LUYỆN GLOBAL ANN (max_epochs=80, patience=50)
+==============================================================================
+  Epoch 001/080 | Train RMSE:  13.56 | Val RMSE:  17.30 | LR: 5.49e-04 | Gap: 1.28 | o:[7.85e-01,8.06e-01] *BEST*
+  Epoch 010/080 | Train RMSE:  11.40 | Val RMSE:  18.12 | LR: 2.75e-03 | Gap: 1.59 | o:[1.37e-02,3.92e-02]
+  Epoch 020/080 | Train RMSE:  11.04 | Val RMSE:  18.70 | LR: 2.75e-03 | Gap: 1.69 | o:[8.61e-03,4.20e-02]
+  Epoch 030/080 | Train RMSE:  10.54 | Val RMSE:  18.63 | LR: 1.37e-03 | Gap: 1.77 | o:[8.30e-03,4.51e-02]
+  Epoch 040/080 | Train RMSE:  10.32 | Val RMSE:  18.80 | LR: 1.37e-03 | Gap: 1.82 | o:[8.45e-03,4.53e-02]
+  Epoch 050/080 | Train RMSE:  10.09 | Val RMSE:  18.85 | LR: 6.87e-04 | Gap: 1.87 | o:[8.57e-03,4.66e-02]
+  Epoch 053/080 | Train RMSE:  10.20 | Val RMSE:  18.27 | LR: 6.87e-04 | Gap: 1.79 | o:[8.63e-03,4.72e-02]
+
+==============================================================================
+PHA 2B: HUẤN LUYỆN & ĐÁNH GIÁ DIRECT MULTI-HORIZON (NGÀY 1..7: +24H -> +168H)
+==============================================================================
+  Ngày 1 (+ 24h) | Val RMSE:  16.90 | Test Base:  17.58 -> Direct Test RMSE:  14.26 | MAE:  9.01 | Bias: +0.42 | r: 0.784 (+18.85%)
+  Ngày 2 (+ 48h) | Val RMSE:  18.72 | Test Base:  20.51 -> Direct Test RMSE:  15.26 | MAE:  9.82 | Bias: +0.34 | r: 0.747 (+25.60%)
+  Ngày 3 (+ 72h) | Val RMSE:  20.01 | Test Base:  22.83 -> Direct Test RMSE:  15.96 | MAE: 10.35 | Bias: +0.56 | r: 0.720 (+30.08%)
+  Ngày 4 (+ 96h) | Val RMSE:  20.63 | Test Base:  23.86 -> Direct Test RMSE:  16.27 | MAE: 10.48 | Bias: +0.48 | r: 0.707 (+31.82%)
+  Ngày 5 (+120h) | Val RMSE:  21.02 | Test Base:  24.50 -> Direct Test RMSE:  16.57 | MAE: 10.71 | Bias: +0.56 | r: 0.695 (+32.39%)
+  Ngày 6 (+144h) | Val RMSE:  20.72 | Test Base:  23.97 -> Direct Test RMSE:  16.30 | MAE: 10.67 | Bias: +0.89 | r: 0.708 (+32.02%)
+  Ngày 7 (+168h) | Val RMSE:  21.01 | Test Base:  23.87 -> Direct Test RMSE:  16.74 | MAE: 10.99 | Bias: +0.84 | r: 0.689 (+29.89%)
+  -> Quỹ đạo 168h từ 1 gốc duy nhất (11 tỉnh) | Base RMSE:  20.98 -> Direct 168h RMSE:  15.75 | MAE: 11.75 (+24.93%)
+------------------------------------------------------------------------------
+Kết thúc huấn luyện: Early Stopping [Patience]: Val RMSE không cải thiện sau 50 epochs (tốt nhất tại epoch 3: 16.8975)
+Đã khôi phục trọng số tốt nhất tại Epoch 3 (Best Val RMSE = 16.8975)
+
+==============================================================================
+KẾT QUẢ ĐÁNH GIÁ TOÀN CỤC TRÊN TẬP VALIDATION & TEST (70% TRAIN | 10% VAL | 20% TEST)
+==============================================================================
+Mô hình                           RMSE       MAE        R2   So với Baseline
+Val  Baseline (24h)              20.66     12.32     0.484
+Val  Global ANN                  16.77     10.32     0.660
+Test Baseline (24h)              17.58     10.72     0.414
+Test Global ANN (All)            14.25      9.02     0.615          +18.93%
+Test Global ANN (Đo thật)        14.28      9.05     0.604          +18.82%
+
+==============================================================================
+ĐÁNH GIÁ CHI TIẾT THEO TỪNG TỈNH TRÊN TẬP TEST
+==============================================================================
+Tỉnh/Thành    Số mẫu  Base RMSE  Global ANN  Cải thiện    Best Local ML (RMSE)
+Bắc Ninh        4364      23.86       16.95     +29.0%                     N/A
+Gia Lai         4364       8.44        7.74      +8.4%                     N/A
+HCM             4364       6.57        6.17      +6.1%                     N/A
+Hà Nội          4364      18.41       13.96     +24.2%                     N/A
+Hưng Yên        4364      20.54       15.66     +23.8%                     N/A
+Hải Phòng       4364      23.85       18.69     +21.6%                     N/A
+Lâm Đồng        4364      20.58       16.68     +18.9%                     N/A
+Ninh Bình       4364      22.59       17.61     +22.0%                     N/A
+Quảng Ngãi      4364      17.19       18.78      -9.3%                     N/A
+Tây Ninh        4364       9.33        7.93     +15.0%                     N/A
+Đà Nẵng         4364       8.30        7.40     +10.8%                     N/A
+-> Global ANN vượt Baseline tại 10/11 tỉnh thành.
+
+--- TỶ TRỌNG ĐÓNG GÓP THEO NHÓM ĐẶC TRƯNG (%) ---
+  - pm25_lags_and_pollutants_pct       :  69.62%
+  - weather_and_thermodynamics_pct     :  21.14%
+  - time_and_spatial_coords_pct        :   9.25%
+
+==============================================================================
+HOÀN TẤT TRONG 226.6 GIÂY! Kết quả đã lưu tại: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y
+==============================================================================
+
+$ C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/benchmark_baselines.py
+C:\Users\tuf\AppData\Local\Programs\Python\Python311\Lib\site-packages\lightgbm\sklearn.py:1106: LGBMDeprecationWarning: The argument 'eval_set' is deprecated, use 'eval_X' and 'eval_y' instead.
+  eval_set = _validate_eval_set_Xy(eval_set=eval_set, eval_X=eval_X, eval_y=eval_y)
+====================================================================================
+SO SÁNH BENCHMARK CÁC MÔ HÌNH BASELINE VS GLOBAL ANN (70% TRAIN | 10% VAL | 20% TEST)
+====================================================================================
+[*] Nạp dữ liệu từ Gold Parquet (D:\năm 4\big data\Final_Project_Plan\lakehouse_storage\gold\global_ann_features)...
+[GIẢI PHÁP 3 - MET-DIURNAL IMPUTATION] Đã thay thế 3,782 giờ nối thẳng dài (>6h) bằng Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Láng giềng (pm25_std24 trong gap phục hồi: 1.88 -> 8.45).
+[THÀNH CÔNG] Đã nạp 239,976 mẫu từ Gold Parquet Lakehouse (Projection Pushdown: 50/70 cột -> 39 đặc trưng).
+[MASK LOSS] Sẽ loại 3,302/167,981 mẫu nội suy (is_inserted == 1) khỏi hàm loss huấn luyện.
+[1/6] Persistence 24h      | Val=20.66 | Test RMSE=17.58 | MAE=10.72 | R2=0.414
+[2/6] Ridge Regression     | Val=17.58 | Test RMSE=14.74 (+16.15%) | MAE= 9.51 | R2=0.588 | 0.1s
+[3/6] Random Forest        | Val=17.53 | Test RMSE=14.32 (+18.54%) | MAE= 8.94 | R2=0.611 | 22.7s
+[4/6] LightGBM (GBDT)      | Val=17.45 | Test RMSE=14.42 (+17.93%) | MAE= 8.98 | R2=0.605 | 1.2s
+[5/6] Vanilla MLP (MSE)    | Val=17.76 | Test RMSE=14.64 (+16.72%) | MAE= 9.48 | R2=0.594 | 34.3s
+[6/6] Global ANN (Proposed)| Val=16.77 | Test RMSE=14.25 (+18.93%) | MAE= 9.02 | R2=0.615
+
+============================================================================================================
+BẢNG TỔNG HỢP SO SÁNH CÁC MÔ HÌNH TRÊN TẬP TEST (48,004 MẪU | 11 TỈNH | +24H)
+============================================================================================================
+Mô hình                          Val RMSE  Test RMSE     MAE      R2   vs Base  Tỉnh thắng  PeakRec  PeakRMSE
+------------------------------------------------------------------------------------------------------------
+Global ANN (Proposed)               16.77      14.25    9.02   0.615   +18.93%       10/11    61.5%     28.67
+Random Forest (Bagging)             17.53      14.32    8.94   0.611   +18.54%       10/11    54.7%     30.13
+LightGBM (GBDT)                     17.45      14.42    8.98   0.605   +17.93%       10/11    53.8%     30.62
+Vanilla MLP (MSE, No Residual)      17.76      14.64    9.48   0.594   +16.72%        9/11    57.0%     29.92
+Ridge Regression (L2)               17.58      14.74    9.51   0.588   +16.15%        9/11    56.1%     29.69
+Persistence 24h (Naive)             20.66      17.58   10.72   0.414    +0.00%        0/11    63.0%     33.16
+============================================================================================================
+Đã lưu kết quả tại: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y\baseline_comparison.csv
+
+################################################################################################
+# RUN 3/3 — RANDOM SEED = 2026
+################################################################################################
+
+$ C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/train_global_ann.py --seed 2026
+==============================================================================
+MÔ HÌNH GLOBAL ANN (RESIDUAL MLP + DIRECT MULTI-HORIZON) — DỰ BÁO PM2.5
+==============================================================================
+Thiết bị thực thi : cpu (PyTorch 2.5.1+cpu)
+Thư mục lưu đầu ra: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y
+[*] Nạp dữ liệu từ Gold Parquet (D:\năm 4\big data\Final_Project_Plan\lakehouse_storage\gold\global_ann_features)...
+[GIẢI PHÁP 3 - MET-DIURNAL IMPUTATION] Đã thay thế 3,782 giờ nối thẳng dài (>6h) bằng Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Láng giềng (pm25_std24 trong gap phục hồi: 1.88 -> 8.45).
+[THÀNH CÔNG] Đã nạp 239,976 mẫu từ Gold Parquet Lakehouse (Projection Pushdown: 50/70 cột -> 39 đặc trưng).
+[MASK LOSS] Sẽ loại 3,302/167,981 mẫu nội suy (is_inserted == 1) khỏi hàm loss huấn luyện.
+
+--- CHIA TẬP DỮ LIỆU THEO THỜI GIAN (70% TRAIN | 10% VAL | 20% TEST) ---
+Tổng mẫu sử dụng: 239,976 mẫu (39 đặc trưng + Embedding station_id)
+  - Train (70%): 167,981 mẫu (70.0%) | 2024-01-04 00:00:00 -> 2025-10-01 06:00:00
+  - Val   (10%): 23,991 mẫu (10.0%) | 2025-10-01 07:00:00 -> 2025-12-31 03:00:00
+  - Test  (20%): 48,004 mẫu (20.0%) | 2025-12-31 04:00:00 -> 2026-06-30 23:00:00
+
+[CẤU HÌNH HUẤN LUYỆN]: {"hidden_dim": 128, "n_layers": 2, "station_emb_dim": 8, "activation": "gelu", "norm_type": "batchnorm", "dropout": 0.4, "learning_rate": 0.002747252027555541, "weight_decay": 1.58420796888742e-05, "batch_size": 256, "huber_delta": 25.0, "peak_threshold": 50.0, "peak_alpha": 0.1, "peak_beta": 0.3, "wrapped_lr": 0.02, "seed": 2026}
+
+==============================================================================
+PHA 2: HUẤN LUYỆN GLOBAL ANN (max_epochs=80, patience=50)
+==============================================================================
+  Epoch 001/080 | Train RMSE:  13.61 | Val RMSE:  17.24 | LR: 5.49e-04 | Gap: 1.27 | o:[7.81e-01,7.94e-01] *BEST*
+  Epoch 010/080 | Train RMSE:  11.47 | Val RMSE:  17.80 | LR: 2.75e-03 | Gap: 1.55 | o:[1.37e-02,3.94e-02]
+  Epoch 020/080 | Train RMSE:  11.05 | Val RMSE:  18.37 | LR: 2.75e-03 | Gap: 1.66 | o:[8.65e-03,4.15e-02]
+  Epoch 030/080 | Train RMSE:  10.62 | Val RMSE:  17.99 | LR: 1.37e-03 | Gap: 1.69 | o:[8.29e-03,4.49e-02]
+  Epoch 040/080 | Train RMSE:  10.42 | Val RMSE:  18.40 | LR: 6.87e-04 | Gap: 1.77 | o:[8.38e-03,4.49e-02]
+  Epoch 050/080 | Train RMSE:  10.17 | Val RMSE:  18.40 | LR: 6.87e-04 | Gap: 1.81 | o:[8.56e-03,4.55e-02]
+  Epoch 052/080 | Train RMSE:  10.12 | Val RMSE:  18.59 | LR: 6.87e-04 | Gap: 1.84 | o:[8.58e-03,4.67e-02]
+
+==============================================================================
+PHA 2B: HUẤN LUYỆN & ĐÁNH GIÁ DIRECT MULTI-HORIZON (NGÀY 1..7: +24H -> +168H)
+==============================================================================
+  Ngày 1 (+ 24h) | Val RMSE:  16.95 | Test Base:  17.58 -> Direct Test RMSE:  14.37 | MAE:  9.10 | Bias: +0.48 | r: 0.780 (+18.25%)
+  Ngày 2 (+ 48h) | Val RMSE:  18.46 | Test Base:  20.51 -> Direct Test RMSE:  15.16 | MAE:  9.79 | Bias: +0.44 | r: 0.751 (+26.07%)
+  Ngày 3 (+ 72h) | Val RMSE:  19.59 | Test Base:  22.83 -> Direct Test RMSE:  15.88 | MAE: 10.30 | Bias: +0.51 | r: 0.723 (+30.43%)
+  Ngày 4 (+ 96h) | Val RMSE:  20.40 | Test Base:  23.86 -> Direct Test RMSE:  16.09 | MAE: 10.38 | Bias: +0.51 | r: 0.714 (+32.57%)
+  Ngày 5 (+120h) | Val RMSE:  20.86 | Test Base:  24.50 -> Direct Test RMSE:  16.44 | MAE: 10.60 | Bias: +0.78 | r: 0.701 (+32.90%)
+  Ngày 6 (+144h) | Val RMSE:  20.39 | Test Base:  23.97 -> Direct Test RMSE:  16.41 | MAE: 10.80 | Bias: +0.79 | r: 0.701 (+31.54%)
+  Ngày 7 (+168h) | Val RMSE:  20.60 | Test Base:  23.87 -> Direct Test RMSE:  16.65 | MAE: 11.01 | Bias: +1.08 | r: 0.691 (+30.24%)
+  -> Quỹ đạo 168h từ 1 gốc duy nhất (11 tỉnh) | Base RMSE:  20.98 -> Direct 168h RMSE:  15.36 | MAE: 11.44 (+26.81%)
+------------------------------------------------------------------------------
+Kết thúc huấn luyện: Early Stopping [Patience]: Val RMSE không cải thiện sau 50 epochs (tốt nhất tại epoch 2: 16.9541)
+Đã khôi phục trọng số tốt nhất tại Epoch 2 (Best Val RMSE = 16.9541)
+
+==============================================================================
+KẾT QUẢ ĐÁNH GIÁ TOÀN CỤC TRÊN TẬP VALIDATION & TEST (70% TRAIN | 10% VAL | 20% TEST)
+==============================================================================
+Mô hình                           RMSE       MAE        R2   So với Baseline
+Val  Baseline (24h)              20.66     12.32     0.484
+Val  Global ANN                  16.84     10.40     0.657
+Test Baseline (24h)              17.58     10.72     0.414
+Test Global ANN (All)            14.39      9.18     0.607          +18.14%
+Test Global ANN (Đo thật)        14.41      9.20     0.597          +18.07%
+
+==============================================================================
+ĐÁNH GIÁ CHI TIẾT THEO TỪNG TỈNH TRÊN TẬP TEST
+==============================================================================
+Tỉnh/Thành    Số mẫu  Base RMSE  Global ANN  Cải thiện    Best Local ML (RMSE)
+Bắc Ninh        4364      23.86       17.33     +27.4%                     N/A
+Gia Lai         4364       8.44        8.03      +4.9%                     N/A
+HCM             4364       6.57        6.38      +2.9%                     N/A
+Hà Nội          4364      18.41       14.03     +23.8%                     N/A
+Hưng Yên        4364      20.54       15.99     +22.2%                     N/A
+Hải Phòng       4364      23.85       19.12     +19.8%                     N/A
+Lâm Đồng        4364      20.58       16.94     +17.7%                     N/A
+Ninh Bình       4364      22.59       17.88     +20.8%                     N/A
+Quảng Ngãi      4364      17.19       17.92      -4.3%                     N/A
+Tây Ninh        4364       9.33        8.30     +11.1%                     N/A
+Đà Nẵng         4364       8.30        7.59      +8.5%                     N/A
+-> Global ANN vượt Baseline tại 10/11 tỉnh thành.
+
+--- TỶ TRỌNG ĐÓNG GÓP THEO NHÓM ĐẶC TRƯNG (%) ---
+  - pm25_lags_and_pollutants_pct       :  70.47%
+  - weather_and_thermodynamics_pct     :  21.28%
+  - time_and_spatial_coords_pct        :   8.25%
+
+==============================================================================
+HOÀN TẤT TRONG 204.8 GIÂY! Kết quả đã lưu tại: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y
+==============================================================================
+
+$ C:\Users\tuf\AppData\Local\Programs\Python\Python311\python.exe -X utf8 code/training/benchmark_baselines.py
+C:\Users\tuf\AppData\Local\Programs\Python\Python311\Lib\site-packages\lightgbm\sklearn.py:1106: LGBMDeprecationWarning: The argument 'eval_set' is deprecated, use 'eval_X' and 'eval_y' instead.
+  eval_set = _validate_eval_set_Xy(eval_set=eval_set, eval_X=eval_X, eval_y=eval_y)
+====================================================================================
+SO SÁNH BENCHMARK CÁC MÔ HÌNH BASELINE VS GLOBAL ANN (70% TRAIN | 10% VAL | 20% TEST)
+====================================================================================
+[*] Nạp dữ liệu từ Gold Parquet (D:\năm 4\big data\Final_Project_Plan\lakehouse_storage\gold\global_ann_features)...
+[GIẢI PHÁP 3 - MET-DIURNAL IMPUTATION] Đã thay thế 3,782 giờ nối thẳng dài (>6h) bằng Chu kỳ Ngày-Đêm + Khí tượng ERA5 + Láng giềng (pm25_std24 trong gap phục hồi: 1.88 -> 8.45).
+[THÀNH CÔNG] Đã nạp 239,976 mẫu từ Gold Parquet Lakehouse (Projection Pushdown: 50/70 cột -> 39 đặc trưng).
+[MASK LOSS] Sẽ loại 3,302/167,981 mẫu nội suy (is_inserted == 1) khỏi hàm loss huấn luyện.
+[1/6] Persistence 24h      | Val=20.66 | Test RMSE=17.58 | MAE=10.72 | R2=0.414
+[2/6] Ridge Regression     | Val=17.58 | Test RMSE=14.74 (+16.15%) | MAE= 9.51 | R2=0.588 | 0.0s
+[3/6] Random Forest        | Val=17.63 | Test RMSE=14.30 (+18.63%) | MAE= 8.92 | R2=0.612 | 21.4s
+[4/6] LightGBM (GBDT)      | Val=17.31 | Test RMSE=14.42 (+17.96%) | MAE= 8.99 | R2=0.606 | 1.0s
+[5/6] Vanilla MLP (MSE)    | Val=17.77 | Test RMSE=14.73 (+16.17%) | MAE= 9.38 | R2=0.588 | 33.4s
+[6/6] Global ANN (Proposed)| Val=16.84 | Test RMSE=14.39 (+18.14%) | MAE= 9.18 | R2=0.607
+
+============================================================================================================
+BẢNG TỔNG HỢP SO SÁNH CÁC MÔ HÌNH TRÊN TẬP TEST (48,004 MẪU | 11 TỈNH | +24H)
+============================================================================================================
+Mô hình                          Val RMSE  Test RMSE     MAE      R2   vs Base  Tỉnh thắng  PeakRec  PeakRMSE
+------------------------------------------------------------------------------------------------------------
+Random Forest (Bagging)             17.63      14.30    8.92   0.612   +18.63%       10/11    54.6%     30.14
+Global ANN (Proposed)               16.84      14.39    9.18   0.607   +18.14%       10/11    63.5%     28.51
+LightGBM (GBDT)                     17.31      14.42    8.99   0.606   +17.96%       10/11    52.0%     30.77
+Vanilla MLP (MSE, No Residual)      17.77      14.73    9.38   0.588   +16.17%        9/11    53.1%     31.02
+Ridge Regression (L2)               17.58      14.74    9.51   0.588   +16.15%        9/11    56.1%     29.69
+Persistence 24h (Naive)             20.66      17.58   10.72   0.414    +0.00%        0/11    63.0%     33.16
+============================================================================================================
+Đã lưu kết quả tại: D:\năm 4\big data\Final_Project_Plan\output\global_ann_4y\baseline_comparison.csv
+
+All 3 seeds finished in 881.4s.

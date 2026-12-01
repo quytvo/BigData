@@ -422,14 +422,16 @@ def process_station_silver(
 
     purge_output_directory(output_dir)
 
-    logger.info("Writing Silver station dataset to: %s (partitioned by province_name)", output_dir)
+    logger.info("Writing Silver station Delta table to: %s (partitioned by province_name)", output_dir)
     (
         df_final.write
+        .format("delta")
         .mode("overwrite")
+        .option("overwriteSchema", "true")
         .partitionBy("province_name")
-        .parquet(str(output_dir))
+        .save(str(output_dir))
     )
-    logger.info("Silver station preprocessing successfully completed.")
+    logger.info("Silver station Delta preprocessing successfully completed.")
     return df_final
 
 

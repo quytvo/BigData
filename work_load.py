@@ -23,13 +23,19 @@ sys.path.insert(0, str(ROOT / "code" / "training"))
 
 
 def size_bytes(path: Path) -> int:
+    from delta_io import active_table_size_bytes, is_delta_table
     if path.is_file():
         return path.stat().st_size
-    return sum(p.stat().st_size for p in path.rglob("*.parquet"))
+    if is_delta_table(path):
+        return active_table_size_bytes(path, include_log=True)
+    return sum(p.stat().st_size for p in path.rglob("*.parquet") if "_delta_log" not in p.parts)
 
 
 def parquet_rows(path: Path, parquet) -> int:
-    return sum(parquet.ParquetFile(p).metadata.num_rows for p in path.rglob("*.parquet"))
+    from delta_io import active_table_row_count, is_delta_table
+    if is_delta_table(path):
+        return active_table_row_count(path)
+    return sum(parquet.ParquetFile(p).metadata.num_rows for p in path.rglob("*.parquet") if "_delta_log" not in p.parts)
 
 
 def province_part(root: Path, province: str) -> Path:
@@ -130,16 +136,16 @@ def main() -> None:
             for warmup_index in range(4):
                 (build_gold_features_dataframe(spark, tedp, weather,
                                                province_name=provinces[0])
-                 .write.mode("overwrite").parquet(str(warmup)))
+                 .write.format("delta").mode("overwrite").save(str(warmup)))
                 if parquet_rows(warmup, pq) == 0:
                     raise RuntimeError("Spark Gold warmup produced no rows")
-                print(f"Completed real Spark Gold warmup {warmup_index + 1}/4", flush=True)
+                print(f"Completed real Spark Gold Delta warmup {warmup_index + 1}/4", flush=True)
             for province in provinces:
 
                 def run_spark():
                     df = build_gold_features_dataframe(spark, tedp, weather,
                                                        province_name=province)
-                    df.write.mode("append").partitionBy("province_name").parquet(str(gold))
+                    df.write.format("delta").mode("append").partitionBy("province_name").save(str(gold))
                     output_dir = province_part(gold, province)
                     return parquet_rows(output_dir, pq), output_dir
 
@@ -155,7 +161,7 @@ def main() -> None:
                              "output_size_mb": round(size_bytes(output_dir)/1e6, 6),
                              "wall_time_sec": round(wall, 6), "total_cpu_time_sec": round(cpu, 6),
                              "observed_rss_mb": round(rss, 3), "measurement_source": "measured",
-                             "operation": "spark_feature_engineering.build_gold_features_dataframe+parquet_write",
+                             "operation": "spark_feature_engineering.build_gold_features_dataframe+delta_write",
                              "host_cores": psutil.cpu_count(logical=True),
                              "allocated_cores": allocated_cores, "memory_limit_mb": memory_limit_mb,
                              "selected_provinces": "|".join(provinces)})
