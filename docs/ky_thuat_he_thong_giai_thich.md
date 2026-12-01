@@ -1,6 +1,6 @@
 # TỔNG HỢP VÀ GIẢI THÍCH CÁC KỸ THUẬT CHÍNH TRONG DỰ ÁN
 
-> **Mục đích tài liệu:** Hệ thống hóa toàn bộ 30 kỹ thuật cốt lõi được sử dụng xuyên suốt đồ án (từ thu nạp, lưu trữ, xử lý phân tán, xử lý luồng, học sâu dự báo đến mô phỏng tối ưu chi phí đám mây) bằng ngôn ngữ học thuật dễ hiểu, hoàn toàn không dùng mã nguồn hay tên biến kỹ thuật thô. Tài liệu phù hợp để ôn tập nhanh trước khi thuyết trình và trả lời phản biện.
+> **Mục đích tài liệu:** Hệ thống hóa toàn bộ 30 kỹ thuật cốt lõi được sử dụng xuyên suốt đồ án **Medallion Delta Lakehouse (Delta Lake 3.2.0 + CloudSim Plus 8.5.7)** — từ thu nạp, lưu trữ giao dịch ACID, xử lý phân tán, xử lý luồng hợp nhất, học sâu dự báo đến mô phỏng tối ưu chi phí đám mây — bằng ngôn ngữ học thuật dễ hiểu, hoàn toàn không dùng mã nguồn hay tên biến kỹ thuật thô. Tài liệu phù hợp để ôn tập nhanh trước khi thuyết trình và trả lời phản biện (`01/12/2026`).
 
 ---
 
@@ -8,44 +8,43 @@
 
 | Nhóm kỹ thuật | Vai trò trong hệ thống | Kết quả thực chứng tiêu biểu |
 | :--- | :--- | :--- |
-| **1. Lưu trữ & Kiến trúc Lakehouse** | Tổ chức dữ liệu nhiều tầng và tối ưu đọc/ghi trên đĩa | Nén `7,21×`, giảm `71,7×` dữ liệu quét, truy vấn nhanh `40,0×` ở quy mô `50x` |
+| **1. Lưu trữ & Kiến trúc Delta Lakehouse** | Tổ chức 3 tầng Medallion trên chuẩn giao dịch ACID Delta Lake 3.2.0 | Nén `9,36×`, giảm `88,7×` dữ liệu quét, truy vấn nhanh `14,7×` ở quy mô `50x` |
 | **2. Thu nạp dữ liệu quy mô lớn** | Gom dữ liệu quan trắc và lưới khí tượng ổn định, ít tốn bộ nhớ | Xử lý lưới khí tượng `1,29 GB` với đỉnh bộ nhớ chỉ `249,62 MB` |
 | **3. Xử lý phân tán & Kiểm soát chất lượng** | Làm sạch, đồng bộ và kiểm toán dữ liệu không làm chậm hệ thống | `0` giá trị khuyết, `0` nồng độ âm, `0` xáo trộn mạng khi nối bảng chiều |
-| **4. Cập nhật gia tăng & Xử lý luồng** | Tránh tính lại toàn bộ kho dữ liệu và đón dữ liệu về trễ | Cập nhật nhanh `3,49×–4,03×` (`-90,7%` ghi đĩa); luồng `104,62` dòng/giây, `0` trùng lặp |
+| **4. Cập nhật ACID & Xử lý luồng thống nhất** | Cập nhật nguyên tử theo tỉnh kèm Time Travel và gộp luồng trực tiếp | Delta `replaceWhere` (`v0 → v1`, khớp `10⁻⁹`); luồng `MERGE` `104,62` dòng/giây, `0` trùng lặp |
 | **5. Phân tích dữ liệu & Học sâu dự báo** | Khai phá quy luật vật lý khí quyển và dự báo chính xác vùng đỉnh | Xếp hạng `#1/6` (`RMSE = 14,28 µg/m³`), tỷ lệ bắt đỉnh vượt chuẩn `62,66%` |
-| **6. Mô phỏng đám mây & FinOps (CLO5)** | Cân bằng tốc độ và hóa đơn đám mây khi nhân quy mô `10x–50x` | Cụm đàn hồi giảm `64,3%–90,0%` chi phí, hiệu suất cấp phát lõi đạt `93,04%` |
+| **6. Mô phỏng đám mây & FinOps (CLO5)** | Cân bằng tốc độ và hóa đơn đám mây khi nhân quy mô `10x–50x` | Cụm đàn hồi giảm `63,94%–89,94%` chi phí CPU (`-25,30%` GPU T4), hiệu suất cấp phát lõi `93,47%` |
 
 ---
 
 ## NHÓM 1: KIẾN TRÚC LƯU TRỮ VÀ TỔ CHỨC DỮ LIỆU LỚN
 
-### 1. Kiến trúc phân tầng Medallion nhẹ (Tầng Thô – Tầng Sạch – Tầng Đặc trưng)
-- **Bản chất:** Tổ chức kho dữ liệu thành ba tầng tinh chế nối tiếp nhau, giống như dây chuyền lọc nước qua ba bể lắng. Tầng đầu tiên (Tầng Đồng / Thô) giữ nguyên bản dữ liệu gốc không chỉnh sửa để tra cứu và chạy lại khi cần; tầng thứ hai (Tầng Bạc / Sạch) đã loại lỗi cảm biến, khử trùng lặp và đồng bộ thời gian; tầng thứ ba (Tầng Vàng / Đặc trưng) đóng gói sẵn các bảng đặc trưng phục vụ trực tiếp cho mô hình học máy và phân tích.
-- **Giải quyết vấn đề gì:** Tránh tình trạng trộn lẫn dữ liệu bẩn với dữ liệu phân tích; khi thay đổi công thức tính đặc trưng hoặc thuật toán học máy, hệ thống chỉ cần tính lại từ tầng sạch mà không phải tải lại dữ liệu gốc.
-- **Lưu ý phạm vi:** Đồ án xây dựng dạng Lakehouse nhẹ trên tệp lưu trữ dạng cột kèm cơ chế thay thế nguyên tử cục bộ, chưa tích hợp hệ quản trị giao dịch đa người ghi đồng thời (như Delta Lake hay Apache Iceberg).
+### 1. Kiến trúc Medallion Delta Lakehouse (Tầng Thô Bất Biến – Tầng Sạch & Tầng Đặc Trưng trên Delta Lake 3.2.0)
+- **Bản chất:** Tổ chức kho dữ liệu thành ba tầng tinh chế nối tiếp nhau như dây chuyền lọc nước qua ba bể lắng, kết hợp lớp quản trị giao dịch mở **Delta Lake 3.2.0**. Tầng đầu tiên (Tầng Đồng / Thô) giữ nguyên bản dữ liệu gốc dạng tệp thô bất biến (CSV và lưới NetCDF4) để tra cứu và chạy lại khi cần; tầng thứ hai (Tầng Bạc / Sạch) và tầng thứ ba (Tầng Vàng / Đặc trưng) được lưu trữ dưới dạng bảng **Delta Lake** có nhật ký giao dịch nguyên tử (*Transaction Log*).
+- **Giải quyết vấn đề gì:** Tách bạch hoàn toàn dữ liệu thô với dữ liệu phân tích, đảm bảo tính toàn vẹn giao dịch ACID (không bao giờ xuất hiện bảng bị ghi dở dang), kiểm soát chặt cấu trúc bảng, hỗ trợ nhiều luồng đọc/ghi đồng thời và cho phép **quay ngược thời gian (*Time Travel*)** về bất kỳ phiên bản dữ liệu nào trước đó.
 
-### 2. Lưu trữ hướng cột và Nén theo khối (Apache Parquet + nén Snappy)
-- **Bản chất:** Thay vì ghi từng dòng nối tiếp nhau như bảng văn bản thuần (CSV), lưu trữ hướng cột gom các giá trị của cùng một thuộc tính (ví dụ toàn bộ cột nhiệt độ hoặc nồng độ bụi) nằm liền kề nhau. Vì các giá trị cùng cột có kiểu dữ liệu đồng nhất và biến thiên êm, thuật toán nén tốc độ cao (Snappy) nén được rất chặt mà vẫn giải nén cực nhanh.
-- **Giải quyết vấn đề gì:** Cắt giảm mạnh dung lượng lưu trữ dài hạn và giảm lượng dữ liệu phải đọc từ ổ đĩa khi chỉ cần phân tích một vài thuộc tính.
-- **Hiệu quả thực chứng:** Ở quy mô nhân bản `50x` (`12,04 triệu` bản ghi), dung lượng đĩa giảm `7,21×` (từ `4,38 GB` văn bản thuần xuống còn `608,24 MB`).
+### 2. Lưu trữ hướng cột nén Snappy kết hợp Nhật ký giao dịch Delta Lake
+- **Bản chất:** Bên dưới lớp nhật ký giao dịch Delta Lake là các tệp dữ liệu hướng cột nén bằng thuật toán tốc độ cao Snappy. Thay vì ghi từng dòng nối tiếp nhau như bảng văn bản thuần (CSV), lưu trữ hướng cột gom các giá trị của cùng một thuộc tính nằm liền kề nhau để nén chặt và giải nén cực nhanh, trong khi nhật ký giao dịch ghi nhận chính xác danh sách tệp hợp lệ của từng phiên bản bảng.
+- **Giải quyết vấn đề gì:** Cắt giảm mạnh dung lượng lưu trữ dài hạn, loại bỏ nguy cơ đọc nhầm tệp cũ còn sót lại sau cập nhật (*stale files*) và tăng tốc độ đọc chọn lọc.
+- **Hiệu quả thực chứng:** Ở quy mô nhân bản độc lập `50x` (`12,04 triệu` bản ghi), dung lượng đĩa giảm **`9,36×`** (từ `4,38 GB` văn bản thuần xuống còn **`468,09 MB`** Delta Lake) và tốc độ ghi ETL nhanh hơn **`2,71×`** (`9,62` giây so với `26,02` giây).
 
 ### 3. Cắt tỉa phân vùng theo không gian (*Partition Pruning*)
-- **Bản chất:** Chia kho dữ liệu thành các thư mục con riêng biệt theo từng tỉnh/thành phố (tương tự việc chia hồ sơ vào 11 ngăn tủ dán nhãn sẵn tên tỉnh). Khi người dùng yêu cầu dữ liệu riêng của Hà Nội, bộ máy truy vấn chỉ mở đúng ngăn tủ của Hà Nội và bỏ qua hoàn toàn 10 ngăn còn lại.
+- **Bản chất:** Chia kho bảng Delta Lake thành các thư mục con riêng biệt theo từng tỉnh/thành phố (tương tự việc chia hồ sơ vào 11 ngăn tủ dán nhãn sẵn tên tỉnh). Khi người dùng yêu cầu dữ liệu riêng của Hà Nội, bộ máy truy vấn tra cứu nhật ký giao dịch và chỉ mở đúng ngăn tủ của Hà Nội, bỏ qua hoàn toàn 10 ngăn còn lại.
 - **Giải quyết vấn đề gì:** Loại bỏ hiện tượng quét toàn bộ kho dữ liệu khi phân tích hoặc cập nhật cục bộ cho một địa phương.
-- **Hiệu quả thực chứng:** Khi kết hợp nén cột (`7,21×`) với cắt tỉa phân vùng (`~11×`), lượng dữ liệu quét đĩa cho một tỉnh giảm tới `71,7×` và tốc độ truy vấn tăng `40,0×` ở quy mô `50x`.
+- **Hiệu quả thực chứng:** Khi kết hợp nén cột (`9,36×`) với cắt tỉa phân vùng (`~11×`), lượng dữ liệu quét đĩa cho một tỉnh giảm tới **`88,7×`** (`49,40 MB` so với `4.383,31 MB`) và tốc độ truy vấn Hà Nội nhanh hơn **`14,7×`** (`1,48` giây so với `21,76` giây) ở quy mô `50x`.
 
-### 4. Đẩy phép chọn cột xuống tầng lưu trữ (*Projection Pushdown*)
-- **Bản chất:** Cho phép trình đọc dữ liệu chỉ giải nén đúng danh sách các cột thực sự cần dùng ngay tại lớp đĩa, không nạp các cột thừa vào bộ nhớ chính.
-- **Giải quyết vấn đề gì:** Kho đặc trưng tầng Vàng lưu tới `70` cột để phục vụ đa mục đích (mô hình mạng nơ-ron, mô hình cây quyết định và bảng biểu thống kê), nhưng mạng nơ-ron không cần toàn bộ số cột đó.
-- **Hiệu quả thực chứng:** Bước huấn luyện chỉ đọc đúng `50` trên `70` cột vào bộ nhớ, tiết kiệm ngay `28,6%` lưu lượng nạp cột.
+### 4. Đọc ảnh chụp nhất quán (*Snapshot Read*) và Đẩy phép chọn cột xuống tầng lưu trữ (*Projection Pushdown*)
+- **Bản chất:** Trình đọc dữ liệu đọc đúng ảnh chụp phiên bản mới nhất qua nhật ký giao dịch Delta Lake (không quét nhầm tệp lịch sử), đồng thời chỉ giải nén đúng danh sách các cột thực sự cần dùng ngay tại lớp đĩa, không nạp các cột thừa vào bộ nhớ chính.
+- **Giải quyết vấn đề gì:** Kho đặc trưng tầng Vàng lưu tới `70` cột phục vụ đa mục đích (mạng nơ-ron, mô hình cây quyết định và bảng biểu thống kê), nhưng mạng nơ-ron không cần toàn bộ số cột đó.
+- **Hiệu quả thực chứng:** Bước huấn luyện chỉ đọc đúng `50` trên `70` cột hợp lệ vào bộ nhớ, tiết kiệm ngay `28,6%` lưu lượng nạp cột.
 
-### 5. Bỏ qua khối dữ liệu nhờ sắp xếp tăng dần (*Row-Group Min/Max Data Skipping*)
-- **Bản chất:** Mỗi tệp dạng cột được chia thành nhiều khối nhỏ kèm thống kê giá trị nhỏ nhất và lớn nhất của từng cột. Khi dữ liệu trong mỗi phân vùng tỉnh được sắp xếp tăng dần tuyệt đối theo trục thời gian trước khi ghi, hệ thống chỉ cần kiểm tra nhãn nhỏ nhất/lớn nhất để nhảy qua toàn bộ các khối nằm ngoài khung ngày giờ cần tìm.
+### 5. Bỏ qua khối dữ liệu nhờ sắp xếp tăng dần (*Min/Max Data Skipping*)
+- **Bản chất:** Mỗi tệp dữ liệu trong bảng Delta Lake được chia thành các khối nhỏ kèm thống kê giá trị nhỏ nhất và lớn nhất của từng cột được ghi sẵn cả trong tệp lẫn nhật ký giao dịch. Khi dữ liệu trong mỗi phân vùng tỉnh được sắp xếp tăng dần tuyệt đối theo trục thời gian trước khi ghi, hệ thống chỉ cần kiểm tra nhãn nhỏ nhất/lớn nhất để nhảy qua toàn bộ các khối nằm ngoài khung ngày giờ cần tìm.
 - **Giải quyết vấn đề gì:** Tăng tốc độ đọc khi chỉ cần trích xuất một đoạn thời gian ngắn (ví dụ 3 ngày gần nhất cho cập nhật gia tăng).
 
 ### 6. Chống phân mảnh tệp nhỏ và Sổ đăng ký siêu dữ liệu đặc trưng (*Feature Registry*)
-- **Bản chất:** Trước khi ghi đĩa, dữ liệu được gom gọn sao cho mỗi tỉnh tương ứng đúng một tệp duy nhất (tránh sinh hàng trăm tệp li ti gây nghẽn thao tác liệt kê tệp trên lưu trữ đám mây). Đồng thời, hệ thống xuất kèm một bản danh mục siêu dữ liệu mô tả phiên bản, ý nghĩa, đơn vị và nguồn gốc của toàn bộ `58` đặc trưng.
-- **Hiệu quả thực chứng:** Cả ba bảng sạch và bảng đặc trưng đều đạt chuẩn `11` phân vùng / `11` tệp, kéo chi phí thao tác truy cập kho lưu trữ đám mây xuống gần như bằng không (`$0,000008` mỗi lần chạy).
+- **Bản chất:** Trước khi ghi đĩa, dữ liệu được gom gọn sao cho mỗi tỉnh tương ứng đúng một tệp hoạt động duy nhất trong phiên bản hiện hành (tránh sinh hàng trăm tệp li ti gây nghẽn thao tác liệt kê tệp trên lưu trữ đám mây). Đồng thời, hệ thống xuất kèm một bản danh mục siêu dữ liệu mô tả phiên bản Delta, ý nghĩa, đơn vị và nguồn gốc của toàn bộ `58` đặc trưng.
+- **Hiệu quả thực chứng:** Cả ba bảng tầng Bạc và bảng tầng Vàng đều đạt chuẩn `11` phân vùng / `11` tệp hoạt động, giữ tổng chi phí thao tác truy cập kho lưu trữ đám mây (bao gồm cả nhật ký giao dịch Delta) ở mức không đáng kể (`$0,000010` mỗi lần chạy).
 
 ---
 
@@ -56,7 +55,7 @@
 - **Giải quyết vấn đề gì:** Rút ngắn đáng kể thời gian thu thập hàng trăm nghìn bản ghi theo giờ trong 2,5 năm mà vẫn tránh bị máy chủ chặn kết nối.
 
 ### 8. Dấu mốc tiến độ theo trạm (*Per-Station Watermark*) và Ghi đổi tên nguyên tử (*Atomic Rename*)
-- **Bản chất:** Mỗi trạm quan trắc tự lưu lại thời điểm cuối cùng đã tải thành công để lần chạy sau chỉ tải phần dữ liệu mới phát sinh. Khi lưu tệp, dữ liệu được ghi vào một tệp tạm trước rồi mới đổi tên thay thế tệp chính trong một thao tác duy nhất.
+- **Bản chất:** Mỗi trạm quan trắc tự lưu lại thời điểm cuối cùng đã tải thành công để lần chạy sau chỉ tải phần dữ liệu mới phát sinh. Khi lưu tệp thô tầng Đồng, dữ liệu được ghi vào một tệp tạm trước rồi mới đổi tên thay thế tệp chính trong một thao tác duy nhất.
 - **Giải quyết vấn đề gì:** Đảm bảo không tải lặp dữ liệu cũ và tuyệt đối không để lại tệp bị ghi dở dang nếu mất điện hoặc đứt mạng giữa chừng.
 
 ### 9. Đọc dòng dữ liệu đa chiều theo lát cắt không gian (*Streaming Slicing*)
@@ -81,7 +80,7 @@
 - **Hiệu quả thực chứng:** Quan sát trên giao diện giám sát Spark Web UI xác nhận `0` lưu lượng xáo trộn mạng ở bước gộp trạm cấp tỉnh và `0` hiện tượng tràn bộ nhớ tạm ra đĩa.
 
 ### 13. Tuần tự hóa gọn nhẹ (*Kryo*) và Chuyển đổi dữ liệu dạng cột không sao chép (*Arrow*)
-- **Bản chất:** Sử dụng cơ chế mã hóa nhị phân gọn nhẹ (*Kryo*) để thu nhỏ kích thước gói tin khi truyền giữa các nút xử lý, kết hợp chuẩn bộ nhớ dạng cột (*Apache Arrow*) giúp trao đổi dữ liệu giữa Spark và thư viện học máy mà không phải chuyển đổi định dạng từng dòng tốn kém.
+- **Bản chất:** Sử dụng cơ chế mã hóa nhị phân gọn nhẹ (*Kryo*) để thu nhỏ kích thước gói tin khi truyền giữa các nút xử lý, kết hợp chuẩn bộ nhớ dạng cột (*Apache Arrow*) giúp trao đổi dữ liệu giữa Spark/Delta Lake và thư viện học máy mà không phải chuyển đổi định dạng từng dòng tốn kém.
 - **Giải quyết vấn đề gì:** Giảm áp lực bộ nhớ chính và rút ngắn thời gian chuyển giao dữ liệu giữa tầng lưu trữ và tầng học máy.
 
 ### 14. Kiểm toán chất lượng nội tuyến (*In-flight Observation*) và Chốt chặn dừng sớm (*Fail-Fast*)
@@ -92,26 +91,26 @@
 - **Bản chất:** Dữ liệu cảm biến thô được phân loại 3 mức (hợp lệ, vượt ngưỡng cảnh báo cao và bất khả thi vật lý để loại bỏ). Tại các tỉnh có nhiều trạm đo, nếu một trạm mất tín hiệu lâu và được điền tạm bằng giá trị trung vị tĩnh trước khi gộp tỉnh, giá trị tĩnh đó sẽ kéo lệch số liệu thật của các trạm còn hoạt động; vì vậy hệ thống chủ động xóa ngược toàn bộ `6.471` ô trung vị tạm này trước khi tính trung bình tỉnh. Đối với các đoạn trống còn lại ở cấp tỉnh, hệ thống cung cấp hai chế độ minh bạch: nội suy hai chiều cho đoạn ngắn và chế độ nhân quả chỉ dùng dữ liệu quá khứ cho môi trường vận hành nghiêm ngặt.
 - **Hiệu quả thực chứng:** Kiểm toán độc lập chứng minh tỷ lệ bản ghi nội suy chỉ chiếm `1,86%` toàn tầng sạch và `2,10%–2,15%` trên tập kiểm thử.
 
-### 16. Đối chiếu tương đương số học (*Data Diff*)
-- **Bản chất:** Khi chuyển hóa logic xử lý dữ liệu sang nền tảng phân tán, kết quả đầu ra được so khớp trực tiếp từng ô với một phiên bản tính toán tham chiếu độc lập trên toàn bộ `59` cột trong ngưỡng `< 10⁻⁵` (sai số cực đại thực đo chỉ `2,21 × 10⁻⁶`, riêng cập nhật gia tăng khớp xây dựng toàn phần tới `10⁻⁹`).
-- **Giải quyết vấn đề gì:** Khẳng định việc tối ưu hóa tốc độ trên hệ thống phân tán không làm sai lệch bất kỳ phép tính thống kê hay đặc trưng vật lý nào.
+### 16. Đối chiếu tương đương số học (*Data Diff*) và Kiểm thử tự động trong Docker
+- **Bản chất:** Khi chuyển hóa logic xử lý dữ liệu sang nền tảng phân tán Delta Lake, kết quả đầu ra được so khớp trực tiếp từng ô với một phiên bản tính toán tham chiếu độc lập trên toàn bộ `59` cột trong ngưỡng `< 10⁻⁵` (sai số cực đại thực đo chỉ **`2,29 × 10⁻⁷`**, riêng cập nhật gia tăng khớp xây dựng toàn phần tới `10⁻⁹`).
+- **Hiệu quả thực chứng:** Toàn bộ **`47/47` ca kiểm thử tự động** phủ suốt `8` bộ kiểm thử kiến trúc cốt lõi (gồm cả Delta ACID, Time Travel và gộp luồng) đạt `100% PASS` trong `105,81` giây ngay bên trong container Docker chuẩn.
 
 ---
 
-## NHÓM 4: CẬP NHẬT GIA TĂNG VÀ XỬ LÝ LUỒNG THỜI GIAN THỰC
+## NHÓM 4: CẬP NHẬT GIA TĂNG ACID VÀ XỬ LÝ LUỒNG THỐNG NHẤT
 
-### 17. Cập nhật gia tăng theo bán kính phụ thuộc và Hoán đổi nguyên tử (*Stage-then-Swap*)
-- **Bản chất:** Khi chỉ có một tỉnh phát sinh dữ liệu mới trong một khoảng thời gian ngắn, thay vì tính lại toàn bộ `240.240` dòng của cả 11 tỉnh trong 2,5 năm, hệ thống xác định chính xác vùng thời gian bị ảnh hưởng (bao gồm `24` giờ trước đó do nhãn dự báo và `48` giờ sau đó do biến trễ lớn nhất), chỉ tính lại đúng phần dữ liệu cục bộ này, ghép vào dữ liệu cũ của tỉnh đó trong một thư mục tạm rồi hoán đổi thay thế phân vùng cũ trong một bước nguyên tử.
-- **Giải quyết vấn đề gì:** Tiết kiệm thời gian và tránh hao mòn ghi đĩa khi cập nhật dữ liệu định kỳ, đồng thời bảo vệ dữ liệu hiện hành nếu tiến trình gặp lỗi giữa chừng.
-- **Hiệu quả thực chứng:** Nhanh hơn `3,49×–4,03×` so với tính lại toàn bộ (`3,64–4,21` giây so với `14,66` giây) và cắt giảm `90,7%` dung lượng ghi đĩa.
+### 17. Cập nhật gia tăng nguyên tử theo phân vùng (*Delta ACID `replaceWhere`*) và Du hành thời gian (*Time Travel*)
+- **Bản chất:** Khi chỉ có một tỉnh phát sinh dữ liệu mới trong một khoảng thời gian ngắn, thay vì tính lại toàn bộ `240.240` dòng của cả 11 tỉnh trong 2,5 năm, hệ thống xác định chính xác vùng thời gian bị ảnh hưởng (bao gồm `24` giờ trước đó do nhãn dự báo và `48` giờ sau đó do biến trễ lớn nhất), chỉ tính lại đúng phần cục bộ đó rồi ghi đè nguyên tử duy nhất phân vùng của tỉnh bị thay đổi thông qua cơ chế giao dịch của Delta Lake. Mọi phiên bản trước khi cập nhật vẫn được lưu giữ nguyên vẹn trong nhật ký giao dịch để có thể truy vấn ngược (*Time Travel*) phục vụ kiểm toán hoặc phục hồi sự cố.
+- **Giải quyết vấn đề gì:** Thay thế hoàn toàn thao tác hoán đổi thư mục thủ công ở mức hệ điều hành, đảm bảo tính nhất quán đa người đọc/ghi, tránh hỏng dữ liệu giữa chừng và tiết kiệm hơn `90%` lưu lượng ghi đĩa.
+- **Hiệu quả thực chứng:** Khớp tuyệt đối với xây dựng toàn phần tới ngưỡng `10⁻⁹`, nâng phiên bản bảng từ `v0 → v1` nguyên tử và truy vấn đối soát lại phiên bản `v0` thành công `100%`.
 
 ### 18. Xử lý luồng theo thời gian sự kiện với Ngưỡng chờ dữ liệu trễ (*Event-Time Watermarking*)
 - **Bản chất:** Dữ liệu từ trạm quan trắc thực tế thường về chậm so với thời điểm đo thực tế do nghẽn mạng. Cơ chế xử lý theo thời gian sự kiện sắp xếp bản ghi theo đúng giờ đo chứ không theo giờ máy chủ nhận được. Ngưỡng chờ `6` giờ cho phép hệ thống mở cửa sổ đợi thêm tối đa `6` giờ để đón và khử trùng lặp các bản ghi đến trễ hợp lệ, đồng thời loại bỏ dứt khoát các bản ghi quá hạn để tránh bộ nhớ phình to vô hạn.
 - **Hiệu quả thực chứng:** Thực nghiệm xác nhận hệ thống gộp chính xác các bản ghi trễ dưới `6` giờ và thả đúng bản ghi vượt quá ngưỡng `6` giờ.
 
-### 19. Cửa sổ tĩnh (*Tumbling Window*), Điểm kiểm tra bền vững (*Checkpointing*) và Kích hoạt theo lịch
-- **Bản chất:** Gom các bản ghi trong từng khung `1` giờ cố định không chồng lấn; lưu toàn bộ tiến độ đọc và trạng thái cửa sổ xuống đĩa sau mỗi lô xử lý để khi hệ thống khởi động lại sau sự cố sẽ tiếp tục chính xác từ điểm dừng mà không xử lý trùng lặp. Thay vì bật máy chủ nghe luồng liên tục 24/7 gây tốn tiền, hệ thống dùng chế độ kích hoạt định kỳ: thức dậy, xử lý trọn toàn bộ các tệp mới xuất hiện rồi tắt máy ngay.
-- **Hiệu quả thực chứng:** Đạt thông lượng `104,62` dòng/giây, `0` bản ghi trùng lặp sau khi mô phỏng sập và khởi động lại (khôi phục trong `0,331` giây), giúp tiết kiệm khoảng `93%` chi phí đám mây so với máy ảo trực 24/7.
+### 19. Luồng thống nhất (*Unified Streaming + Delta `MERGE`*), Điểm kiểm tra bền vững và Kích hoạt theo lịch
+- **Bản chất:** Gom các bản ghi trong từng khung `1` giờ cố định không chồng lấn; lưu toàn bộ tiến độ đọc và trạng thái cửa sổ xuống đĩa sau mỗi lô xử lý để khi khởi động lại sau sự cố sẽ tiếp tục chính xác từ điểm dừng; đồng thời dùng thao tác **gộp nguyên tử (`MERGE`)** theo khóa `(tỉnh, thời điểm)` để cập nhật hoặc chèn thẳng dữ liệu luồng vào chính bảng tầng Bạc Delta Lake (hợp nhất hoàn toàn hai nhánh xử lý lô và xử lý luồng trên cùng một kho bảng). Thay vì bật máy chủ nghe luồng liên tục 24/7 gây tốn tiền, hệ thống dùng chế độ kích hoạt định kỳ: thức dậy, xử lý trọn toàn bộ các tệp mới xuất hiện rồi tắt máy ngay.
+- **Hiệu quả thực chứng:** Đạt thông lượng `104,62` dòng/giây, `0` bản ghi trùng lặp sau khi mô phỏng sập và khởi động lại (cả khi gộp lặp lại vào tầng Bạc Delta), giúp tiết kiệm khoảng `93%` chi phí thời gian chạy máy ảo so với máy ảo trực 24/7 (`~$1,77` so với `~$26,50/tháng`).
 
 ---
 
@@ -147,25 +146,25 @@
 
 ## NHÓM 6: MÔ PHỎNG HẠ TẦNG ĐÁM MÂY VÀ QUẢN TRỊ CHI PHÍ (CLO5 & FINOPS)
 
-### 26. Cô lập tài nguyên Container và Hiệu chỉnh tải theo thời gian thực đo
-- **Bản chất:** Đóng gói toàn bộ môi trường xử lý vào container giới hạn cứng `4` lõi CPU và `8 GB` bộ nhớ để mô phỏng trung thực một máy ảo đám mây tiêu chuẩn. Khi đưa số liệu sang bộ mô phỏng đám mây, khối lượng tác vụ được hiệu chỉnh trực tiếp từ *thời gian chạy thực tế trên đúng 4 lõi* thay vì lấy tổng thời gian CPU chia đều cho 4 (tránh giả định phi thực tế rằng mọi tác vụ đều tận dụng hoàn hảo 100% cả 4 lõi).
+### 26. Cô lập tài nguyên Container và Hiệu chỉnh tải theo thời gian chạy thực đo (*Wall-Time*)
+- **Bản chất:** Đóng gói toàn bộ môi trường xử lý Delta Lake và học máy vào container giới hạn cứng `4` lõi CPU và `8 GB` bộ nhớ để mô phỏng trung thực một máy ảo đám mây tiêu chuẩn. Khi đưa số liệu sang bộ mô phỏng đám mây, khối lượng tác vụ được hiệu chỉnh trực tiếp từ *thời gian bấm đồng hồ chạy thực tế trên đúng 4 lõi* (`39,58` giây cho 11 tác vụ ETL song song và `343,40` giây cho pha huấn luyện) thay vì lấy tổng thời gian CPU chia đều cho 4 (tránh giả định phi thực tế rằng mọi tác vụ đều tận dụng hoàn hảo 100% cả 4 lõi).
 - **Giải quyết vấn đề gì:** Loại bỏ sai số lạc quan quá mức thường gặp trong các mô phỏng lý thuyết thuần túy.
 
 ### 27. Mô phỏng sự kiện rời rạc (CloudSim Plus 8.5.7) và Thí nghiệm kiểm soát biến
-- **Bản chất:** Mô phỏng chi tiết từng sự kiện bật máy ảo, truyền dữ liệu, thực thi tác vụ xử lý song song theo từng tỉnh, đồng bộ trước pha huấn luyện và tắt máy ảo theo biểu giá công khai theo từng giây của Google Cloud (vùng Singapore). Để so sánh công bằng các kiến trúc cụm (`1`, `3`, `11` và `3 → 1` máy ảo), loại máy ảo và định dạng tệp lưu trữ được giữ đồng nhất hoàn toàn giữa tất cả các kịch bản.
+- **Bản chất:** Mô phỏng chi tiết từng sự kiện bật máy ảo, truyền dữ liệu, thực thi tác vụ xử lý song song theo từng tỉnh, đồng bộ trước pha huấn luyện và tắt máy ảo theo biểu giá công khai theo từng giây của Google Cloud (vùng Singapore), bao gồm cả đĩa khởi động và thao tác nhật ký giao dịch Delta Lake. Để so sánh công bằng các kiến trúc cụm (`1`, `3`, `11` và `3 → 1` máy ảo), loại máy ảo và định dạng lưu trữ Delta Lake được giữ đồng nhất hoàn toàn giữa tất cả các kịch bản.
 - **Giải quyết vấn đề gì:** Đánh giá định lượng được chi phí và thời gian ở quy mô `10x` và `50x` (`12,04 triệu` dòng) một cách lặp lại chính xác mà không tốn chi phí thuê cụm lớn thật trong phạm vi môn học.
 
 ### 28. Định luật Amdahl và Hiệu suất cấp phát tài nguyên toàn cụm
-- **Bản chất:** *Định luật Amdahl* chỉ ra rằng tốc độ tăng tối đa khi thêm máy tính bị chặn cứng bởi phần công việc không thể chia song song. Trong hệ thống này, pha huấn luyện tập trung chiếm tới `90,2%` thời gian thực thi, nên dù mở rộng lên `11` máy ảo thì tổng thời gian cũng chỉ nhanh hơn tối đa `1,10×`. *Hiệu suất cấp phát lõi xử lý* đo tỷ lệ giữa công việc thực sự được thực hiện với tổng dung lượng lõi–giây phải trả tiền trên toàn cụm (bao gồm cả thời gian khởi động và thời gian máy ngồi rỗi).
-- **Hiệu quả thực chứng:** Phơi bày sự lãng phí của cụm tĩnh `11` máy ảo ở `50x` — đắt gấp `10,02×` một máy nhưng hiệu suất cấp phát lõi chỉ còn `9,33%` vì `10` máy ảo ngồi chờ suốt gần 4 giờ.
+- **Bản chất:** *Định luật Amdahl* chỉ ra rằng tốc độ tăng tối đa khi thêm máy tính bị chặn cứng bởi phần công việc không thể chia song song. Trong hệ thống Delta Lake này, pha huấn luyện tập trung chiếm tới **`89,7%`** thời gian thực thi (`343,40 / 382,98` giây), nên dù mở rộng lên `11` máy ảo thì tổng thời gian cũng chỉ nhanh hơn tối đa **`1,104×`** (và `1,074×` với `3` máy). *Hiệu suất cấp phát lõi xử lý* đo tỷ lệ giữa công việc thực sự được thực hiện với tổng dung lượng lõi–giây phải trả tiền trên toàn cụm (bao gồm cả thời gian khởi động và thời gian máy ngồi rỗi).
+- **Hiệu quả thực chứng:** Phơi bày sự lãng phí của cụm tĩnh `11` máy ảo ở `50x` — đắt gấp **`10,03×`** một máy (`$7,88` so với `$0,79`) nhưng hiệu suất cấp phát lõi chỉ còn **`9,41%`** vì `10` máy ảo ngồi chờ suốt gần 5 giờ.
 
 ### 29. Kiến trúc cụm đàn hồi (*Elastic Scaling*) và Phân tích điểm tối ưu Pareto theo quy mô
-- **Bản chất:** Thay vì giữ nguyên tất cả máy ảo từ đầu đến cuối, kiến trúc đàn hồi chỉ mở rộng lên `3` máy ảo trong pha xử lý song song theo tỉnh rồi lập tức giải phóng `2` máy phụ ngay trước khi bước vào pha huấn luyện đơn nút. Phân tích điểm tối ưu Pareto chỉ rõ ranh giới lựa chọn: ở quy mô nhỏ `1x`, một máy ảo đơn rẻ hơn do hai máy phụ chạy ngắn nhưng bị tính sàn tối thiểu `60` giây mỗi máy của nhà cung cấp đám mây; từ `10x` đến `50x`, cụm đàn hồi trở nên vượt trội rõ rệt.
-- **Hiệu quả thực chứng:** Ở quy mô `50x`, cụm đàn hồi giữ hiệu suất cấp phát lõi `93,04%`, xuất bảng đặc trưng sớm hơn `2,67×` (`26,6` phút xuống `10,0` phút), tăng gấp `3×` tổng bộ nhớ pha ETL (`48 GB`) chống tràn bộ nhớ, giảm `64,3%` chi phí so với cụm tĩnh `3` máy và `90,0%` so với cụm `11` máy, với phụ phí chỉ `+0,48%` so với `1` máy.
+- **Bản chất:** Thay vì giữ nguyên tất cả máy ảo từ đầu đến cuối, kiến trúc đàn hồi chỉ mở rộng lên `3` máy ảo trong pha xử lý song song theo tỉnh rồi lập tức giải phóng `2` máy phụ ngay trước khi bước vào pha huấn luyện đơn nút. Phân tích điểm tối ưu Pareto chỉ rõ ranh giới lựa chọn: ở quy mô nhỏ `1x`, một máy ảo đơn rẻ hơn `18,0%` do hai máy phụ chạy ngắn nhưng bị tính sàn tối thiểu `60` giây mỗi máy của nhà cung cấp đám mây; từ `10x` đến `50x`, cụm đàn hồi trở nên vượt trội rõ rệt.
+- **Hiệu quả thực chứng:** Ở quy mô `50x`, cụm đàn hồi giữ hiệu suất cấp phát lõi **`93,47%`**, xuất bảng đặc trưng Gold Delta sớm hơn **`2,68×`** (`34,0` phút xuống `12,7` phút), tăng gấp `3×` tổng bộ nhớ pha ETL (`48 GB`) chống tràn bộ nhớ, giảm **`63,94%`** chi phí so với cụm tĩnh `3` máy (`$2,20`) và **`89,94%`** so với cụm `11` máy (`$7,88`), với phụ phí chỉ **`+0,96%`** (`+$0,0076`) so với `1` máy (`$0,7930` vs `$0,7855`).
 
 ### 30. Phân tích độ nhạy (*Sensitivity Analysis*), Lưu trữ đa tầng và Quản trị tài chính đám mây (*FinOps*)
 - **Bản chất:**
   - *Phân tích độ nhạy* kiểm tra độ bền vững của kết luận tối ưu khi thay đổi các giả định hạ tầng (thời gian khởi động `0 / 30 / 60` giây, cước truyền mạng khác phân vùng vật lý và tăng tốc pha huấn luyện `5×–10×` bằng bộ xử lý đồ họa GPU).
-  - *Lưu trữ đa tầng theo vòng đời* tự động phân loại dữ liệu theo tần suất sử dụng: tầng sạch và đặc trưng đặt ở kho nóng truy cập nhanh, còn dữ liệu thô chuyển dần sang kho lưu trữ lạnh giá rẻ gấp `4×` sau tháng đầu tiên.
-  - *Quản trị tài chính đám mây (FinOps)* áp dụng đồng bộ các công cụ kiểm soát hóa đơn: dùng máy ảo giá rẻ có thể thu hồi (*Spot*) cho các nút xử lý song song bất biến, gói cam kết dài hạn cho tải ổn định, gắn nhãn phân bổ chi phí theo tầng và thiết lập ngưỡng cảnh báo ngân sách tự động (`50% / 80% / 100%`).
-- **Hiệu quả thực chứng:** Khi tăng tốc pha huấn luyện `10×` bằng bộ xử lý đồ họa GPU có tính đúng đơn giá đám mây (`$0,654/giờ` cho nút huấn luyện GPU kết hợp 2 nút phụ CPU rẻ `$0,1472/giờ`), cụm đàn hồi vừa bứt tốc tổng thể lên `1,493×` vừa **rẻ hơn 25,0%** so với chạy 1 máy GPU đơn (`$0,4117` so với `$0,5490`) nhờ không để GPU đắt tiền nằm chờ pha ETL; tổng chi phí lưu trữ trọn `14` tháng ở quy mô `50x` chỉ tốn `$4,02`.
+  - *Lưu trữ đa tầng theo vòng đời* tự động phân loại dữ liệu theo tần suất sử dụng: tầng sạch và đặc trưng Delta đặt ở kho nóng truy cập nhanh, còn dữ liệu thô chuyển dần sang kho lưu trữ lạnh giá rẻ gấp `4×` sau tháng đầu tiên.
+  - *Quản trị tài chính đám mây (FinOps)* áp dụng đồng bộ các công cụ kiểm soát hóa đơn: dùng máy ảo giá rẻ có thể thu hồi (*Spot*) cho các nút xử lý song song bất biến (được bảo vệ bởi giao dịch nguyên tử Delta Lake), gói cam kết dài hạn cho tải ổn định, gắn nhãn phân bổ chi phí theo tầng và thiết lập ngưỡng cảnh báo ngân sách tự động (`50% / 80% / 100%`).
+- **Hiệu quả thực chứng:** Khi tăng tốc pha huấn luyện `10×` bằng bộ xử lý đồ họa GPU có tính đúng đơn giá đám mây (`$0,6540/giờ` cho nút huấn luyện GPU kết hợp 2 nút phụ CPU rẻ `$0,1472/giờ`), cụm đàn hồi vừa bứt tốc tổng thể lên **`1,517×`** (`62,6` phút xuống `41,3` phút) vừa **rẻ hơn `25,30%`** so với chạy 1 máy GPU đơn (**`$0,5099`** so với **`$0,6825`**, tiết kiệm `$0,1727/lần`) nhờ không để GPU đắt tiền nằm chờ pha Spark Delta ETL; tổng chi phí lưu trữ trọn `14` tháng ở quy mô `50x` chỉ tốn **`$3,98`**.

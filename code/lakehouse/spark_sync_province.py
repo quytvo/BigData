@@ -164,11 +164,13 @@ SILVER_WEATHER_PROVINCE_SCHEMA = StructType([
 
 
 def load_station_silver(spark: SparkSession, input_path: Path) -> DataFrame:
-    """Loads station-level Silver dataset from Parquet directory."""
+    """Loads station-level Silver dataset from Delta Lake (or Parquet) directory."""
+    from delta_io import spark_read_lakehouse
+
     logger.info("Loading Silver station dataset from: %s", input_path)
     if not input_path.exists():
         raise FileNotFoundError(f"Silver station directory not found: {input_path}")
-    return spark.read.parquet(str(input_path))
+    return spark_read_lakehouse(spark, input_path)
 
 
 def resolve_end_timestamp(
@@ -653,9 +655,11 @@ def sync_weather_province(
     )
     (
         df_weather_obs.write
+        .format("delta")
         .mode("overwrite")
+        .option("overwriteSchema", "true")
         .partitionBy("province_name")
-        .parquet(str(weather_output_dir))
+        .save(str(weather_output_dir))
     )
     weather_dq = serialize_observation_metrics(obs_weather.get)
     logger.info("Silver weather synchronization completed. DQ metrics: %s", weather_dq)
@@ -738,9 +742,11 @@ def process_province_silver(
     )
     (
         df_final_obs.write
+        .format("delta")
         .mode("overwrite")
+        .option("overwriteSchema", "true")
         .partitionBy("province_name")
-        .parquet(str(province_dir))
+        .save(str(province_dir))
     )
     silver_dq = serialize_observation_metrics(obs_silver.get)
     logger.info("Silver province table written. DQ metrics: %s", silver_dq)

@@ -1,9 +1,9 @@
-# Lightweight Medallion Lakehouse for Distributed Air Quality & Meteorological Data Processing in Vietnam
+# Medallion Delta Lakehouse for Distributed Air Quality & Meteorological Data Processing in Vietnam
 
 > **Course Project — Big Data on Cloud Computing (`MSIS406.R12.CTTT`, Faculty: CTTT2023, UIT — VNU-HCM)**  
 > **Instructor:** Dr. Phạm Đỗ Kim Chi  
 > **Team:** Vo Hoang Quy (`23521322`) · Do Hoang Bao (`23520094`) · Truong Minh Hieu (`23520497`) · Lam Thi Thuy Duong (`23520347`)  
-> **Verified Freeze Milestone:** `29/11/2026` *(CloudSim GPU T4 sensitivity pricing updated `30/11/2026`)*
+> **Verified Freeze Milestone:** `01/12/2026` *(Delta Lake 3.2.0 + Unified Streaming MERGE + CloudSim Plus 8.5.7 Sync)*
 
 ---
 
@@ -12,36 +12,36 @@
 This repository implements an end-to-end distributed data engineering and cloud cost–performance evaluation pipeline for hourly fine particulate matter ($\text{PM}_{2.5}$, in $\mu\text{g/m}^3$) and ERA5 meteorological reanalysis data across **11 representative Vietnamese provinces** (aggregated from 17 national CEM stations with $\ge 80\%$ coverage, `01/01/2024 – 30/06/2026`).
 
 ### Core Technical Pillars
-1. **Lightweight Medallion Lakehouse (Bronze – Silver – Gold) on Apache Parquet:**
-   - **Bronze:** Asynchronous CEM ingestion (`asyncio` + per-station watermark + atomic rename; `391,805` rows, `117.57 MB`) and Copernicus CDS ERA5 NetCDF4 spatial slicing via `h5py` streaming (`1.29 GB` archive processed at `249.62 MB` Peak RSS), combined with Open-Meteo Historical Archive (`80%` of Silver weather rows; CDS BLH backfill = `20%`).
-   - **Silver:** 100% Native Spark SQL (`0` Python UDFs), static `StructType` schemas, 3-tier physical outlier flagging, rollback of `6,471` synthetic station medians before provincial aggregation, `BroadcastHashJoin` (`0` Shuffle), `1` sorted Snappy Parquet file per province (`240,768` rows × `34` AQ cols and `19` weather cols), guarded by Spark 3.5 `Observation` API inline auditing and Fail-Fast `assert_dq_gates()`.
-   - **Gold:** Pure Catalyst window feature engineering (`240,240` rows × `70` columns, `58` materialized features, `54.22 MB`, verified against Pandas reference within `< 1e-5`, max abs diff `2.21e-6`), accompanied by sidecar `feature_registry.json` (`gold_v2.0`) and atomic **Stage-then-Swap** incremental rebuilds (`[S-24h, E+48h]`: `3.49×–4.03×` faster, `-90.7%` disk writes, exact parity `atol = 1e-9`).
-2. **Real-Time Stream Processing (`Spark Structured Streaming`):**
-   - File-Stream source with **6-hour Event-Time Watermark**, stateful within-watermark deduplication, 1-hour tumbling windows, durable Checkpointing, and scheduled `trigger(availableNow=True)` (`104.62 rows/s`, `0` post-restart duplicates in `0.331 s`, `~93%` cheaper than a 24/7 VM).
+1. **Medallion Delta Lakehouse (Bronze Raw – Silver & Gold on Delta Lake 3.2.0):**
+   - **Bronze (Immutable Raw):** Asynchronous CEM ingestion (`asyncio` + per-station watermark + atomic rename; `391,805` rows, `117.57 MB`) and Copernicus CDS ERA5 NetCDF4 spatial slicing via `h5py` streaming (`1.29 GB` archive processed at `249.62 MB` Peak RSS), combined with Open-Meteo Historical Archive (`80%` of Silver weather rows; CDS BLH backfill = `20%`).
+   - **Silver (Delta Lake 3.2.0):** 100% Native Spark SQL (`0` Python UDFs), static `StructType` schemas, 3-tier physical outlier flagging, rollback of `6,471` synthetic station medians before provincial aggregation, `BroadcastHashJoin` (`0` Shuffle), ACID `_delta_log/` transaction logs with `1` sorted Snappy file per province (`240,768` rows × `34` AQ cols and `19` weather cols), guarded by Spark 3.5 `Observation` API inline auditing and Fail-Fast `assert_dq_gates()`.
+   - **Gold (Delta Lake 3.2.0):** Pure Catalyst window feature engineering (`240,240` rows × `70` columns, `58` materialized features, `54.22 MB`, verified against Pandas reference within `< 1e-5`, max abs diff `2.29e-7`), accompanied by sidecar `feature_registry.json` (`gold_v3.0_delta`), native **Delta ACID `replaceWhere`** incremental rebuilds (`[S-24h, E+48h]`, exact parity `atol = 1e-9`), and **Time Travel (`versionAsOf`)**.
+2. **Unified Real-Time Stream Processing (`Spark Structured Streaming` + `DeltaTable.merge()`):**
+   - File-Stream source with **6-hour Event-Time Watermark**, stateful within-watermark deduplication, 1-hour tumbling windows, durable Checkpointing, `foreachBatch` + **ACID `DeltaTable.merge()`** directly into Silver Delta (`--mode merge-silver`), and scheduled `trigger(availableNow=True)` (`104.62 rows/s`, `0` post-restart duplicates, `~93%` cheaper VM runtime than a 24/7 VM).
 3. **Multi-Horizon Forecasting (`Global ANN`, `seed = 42`):**
-   - PyArrow *Projection Pushdown* loads strictly `50 / 70` columns (`-28.6%` column I/O), selecting `39` low-collinearity features across `239,976` clean samples (chronological `70 / 10 / 20` split; `48,004` test rows).
+   - Snapshot-safe Rust `deltalake` (`delta_io.py`) *Projection Pushdown* loads strictly `50 / 70` active columns (`-28.6%` column I/O), selecting `39` low-collinearity features across `239,976` clean samples (chronological `70 / 10 / 20` split; `48,004` test rows).
    - Compact `128×2` GELU Residual MLP + `8`-dim Station Embedding + `7` direct daily heads (`+24h..+168h`) trained with Peak-Weighted Asymmetric Huber Loss (`peak_threshold = 50 µg/m³` aligned to QCVN 05:2023/BTNMT).
    - Ranks **#1 / 6** models (`Test RMSE = 14.28 µg/m³`, `+18.76%` vs. Persistence, `Peak >50 Recall = 62.66%` vs. `55.40%` RF / `54.47%` LightGBM; wins `10 / 11` provinces; Days 1–7 improvement `+18.88% → +32.69%`).
 4. **Cloud Infrastructure Simulation & FinOps (`CloudSim Plus 8.5.7`, CLO5):**
-   - Workload profiled inside a hard-capped `4-vCPU, 8 GB RAM` Docker container (`airquality-spark:3.5.1`) matching GCP `e2-standard-4`; CloudSim Cloudlets calibrated to measured 4-vCPU `wall_time_sec` (avoiding idealized 4-core scaling bias).
-   - Controlled 12-scenario matrix (`1x / 10x / 50x` × `Single / Balanced / Max-Parallel / Elastic`) under official `asia-southeast1` GCP pricing, plus 6 sensitivity analyses (boot latency, cross-zone network, 5× CPU algorithmic speedup, and **accurately priced 10× NVIDIA T4 GPU** at `$0.654/h`) and 14-month multi-tier storage lifecycle.
+   - Workload profiled inside a hard-capped `4-vCPU, 8 GB RAM` Docker container (`airquality-spark:3.5.1` with pre-baked Delta Lake 3.2.0) matching GCP `e2-standard-4`; CloudSim Cloudlets calibrated directly to measured 4-vCPU `wall_time_sec` (avoiding idealized 4-core scaling bias).
+   - Controlled 12-scenario matrix (`1x / 10x / 50x` × `Single / Balanced / Max-Parallel / Elastic`, uniform `e2-standard-4 + Delta Lake`) under official `asia-southeast1` GCP pricing (including `_delta_log` GCS Class A/B ops), plus 6 sensitivity analyses (boot latency, cross-zone network, 5× CPU algorithmic speedup, and **accurately priced 10× NVIDIA T4 GPU** at `$0.6540/h`) and 14-month multi-tier storage lifecycle.
 
 ---
 
-## 2. Verified Key Metrics (`29/11/2026` Freeze Baseline)
+## 2. Verified Key Metrics (`01/12/2026` Delta Lake 3.2.0 Freeze Baseline)
 
 | Metric / Track | Verified Result | Source Artifact |
 | :--- | :--- | :--- |
-| **Lakehouse Row Counts (`1x`)** | Silver `240,768` (`11 × 21,888h`) · Gold `240,240 × 70` (`54.22 MB`) · `0` key/float nulls · `0` negatives | [lakehouse_dq_report.txt](output/lakehouse_dq_report.txt) |
-| **Spark vs. Pandas Parity** | `59 / 59` columns PASS (`< 1e-5`); max abs diff = `2.21e-6` (`pm25_std24`); lags/weather `<= 5.46e-12` | [lakehouse_verification_report.txt](output/lakehouse_verification_report.txt) |
-| **Gold Incremental Rebuild** | `3.64–4.21 s` vs. `14.66 s` Full (`3.49×–4.03×` faster · `-90.7%` writes · `atol = 1e-9`) | [gold_rebuild_benchmark.csv](output/cloudsim_benchmark/gold_rebuild_benchmark.csv) |
-| **Structured Streaming** | `104.62 rows/s` (`1,001` rows in `9.57 s`) · drops late `>6h` · `0` duplicates after crash (`0.331 s`) | [streaming_benchmark.csv](output/cloudsim_benchmark/streaming_benchmark.csv) |
-| **Spark Storage (`50x`, `12.04M` rows)** | Parquet `608.24 MB` vs. CSV `4,383.31 MB` (`7.21×` smaller · `-71.7×` I/O scan · **`40.0×`** faster Hanoi query) | [storage_benchmark.csv](output/cloudsim_benchmark/storage_benchmark.csv) |
+| **Lakehouse Row Counts (`1x`)** | Silver Delta `240,768` (`11 × 21,888h`) · Gold Delta `240,240 × 70` (`_delta_log/`) · `0` key/float nulls · `0` negatives | [lakehouse_dq_report.txt](output/lakehouse_dq_report.txt) |
+| **Spark Delta vs. Pandas Parity** | `59 / 59` columns PASS (`< 1e-5`); max abs diff = **`2.29e-7`**; lags/weather `<= 5.46e-12` | [lakehouse_verification_report.txt](output/lakehouse_verification_report.txt) |
+| **Gold Delta ACID `replaceWhere`** | Atomic single-province rebuild `[S-24h, E+48h]` (`v0 → v1`) · Time Travel `versionAsOf=0` · exact parity `atol = 1e-9` | [gold_rebuild_benchmark.csv](output/cloudsim_benchmark/gold_rebuild_benchmark.csv) |
+| **Unified Streaming (`MERGE`)** | `104.62 rows/s` (`1,001` rows in `9.57 s`) · drops late `>6h` · ACID `DeltaTable.merge()` · `0` duplicates after crash | [streaming_benchmark.csv](output/cloudsim_benchmark/streaming_benchmark.csv) |
+| **Delta Storage (`50x`, `12.04M` rows)** | Delta Lake **`468.09 MB`** vs. CSV `4,383.31 MB` (**`9.36×`** smaller · **`-88.7×`** I/O scan · **`2.71×`** faster ETL · **`14.7×`** faster Hanoi query) | [storage_benchmark.csv](output/cloudsim_benchmark/storage_benchmark.csv) |
 | **Forecasting (`+24h`, `48,004` test)** | Global ANN `#1/6`: `RMSE = 14.28 µg/m³` (`+18.76%`) · `Peak >50 Recall = 62.66%` · `10/11` provinces | [baseline_comparison.csv](output/global_ann_4y/baseline_comparison.csv) |
 | **Multi-Horizon (Days 1–7)** | Day 1 `14.26 (+18.88%)` → Day 5 `16.50 (+32.69%)` → Day 7 `16.75 (+29.84%)` · `168h` traj. `15.56 (+25.82%)` | [metrics.json](output/global_ann_4y/metrics.json) |
-| **CloudSim CLO5 (`50x`, Uniform CPU)** | `Elastic (3 → 1)`: `93.04%` vCPU eff., `2.67×` faster Gold ETL (`10.0 min`), `-64.3%` vs. Balanced, `-90.0%` vs. 11 VMs (`$0.6512/run`) | [cost_comparison.csv](output/cloudsim_benchmark/cost_comparison.csv) |
-| **CloudSim GPU T4 (`50x`, Priced)** | `1× n1-standard-4+T4 ($0.654/h) + 2× CPU ($0.1472/h)`: Elastic **`1.493×` faster** AND **`-25.0%` cheaper** than Single GPU (`$0.4117` vs. `$0.5490`) | [sensitivity_analysis.csv](output/cloudsim_benchmark/sensitivity_analysis.csv) |
-| **14-Month Multi-Tier Storage** | Hot Standard + Bronze Nearline (M1) → Cold Archive (M2–14): `$0.08` (`1x`), `$0.80` (`10x`), **`$4.02`** (`50x`) | [storage_lifecycle.csv](output/cloudsim_benchmark/storage_lifecycle.csv) |
+| **CloudSim CLO5 (`50x`, Uniform CPU)** | `Elastic (3 → 1)`: **`93.47%`** vCPU eff., **`2.68×`** faster Gold ETL (`12.7 min`), **`-63.94%`** vs. Balanced, **`-89.94%`** vs. 11 VMs (`$0.7930/run`) | [cost_comparison.csv](output/cloudsim_benchmark/cost_comparison.csv) |
+| **CloudSim GPU T4 (`50x`, Priced)** | `1× n1-standard-4+T4 ($0.654/h) + 2× CPU ($0.1472/h)`: Elastic **`1.517×` faster** AND **`-25.30%` cheaper** than Single GPU (`$0.5099` vs. `$0.6825`) | [sensitivity_analysis.csv](output/cloudsim_benchmark/sensitivity_analysis.csv) |
+| **14-Month Multi-Tier Storage** | Hot Standard (Delta) + Bronze Nearline (M1) → Cold Archive (M2–14): `$0.08` (`1x`), `$0.80` (`10x`), **`$3.98`** (`50x`) | [storage_lifecycle.csv](output/cloudsim_benchmark/storage_lifecycle.csv) |
 
 ---
 
@@ -49,34 +49,41 @@ This repository implements an end-to-end distributed data engineering and cloud 
 
 ### Prerequisites
 - **Recommended (Reproducible Container):** Docker Desktop (`>= 4 vCPUs`, `>= 8 GB RAM`)
-- **Optional (Local Python):** Python `3.11+`, Java `17+` (for PySpark), install via `pip install -r requirements.txt`
+- **Optional (Local Python):** Python `3.11+`, Java `17+` (for PySpark + Delta Lake 3.2.0), install via `pip install -r requirements.txt`
 
-### Step 1 — Build the Isolated Spark + ML Docker Container (`4 vCPU / 8 GB RAM`)
+### Step 1 — Build the Isolated Spark + Delta Lake + ML Docker Container (`4 vCPU / 8 GB RAM`)
 ```powershell
 docker build -f Dockerfile.spark -t airquality-spark:3.5.1 .
 ```
-*(Both `Dockerfile.spark` and `code/lakehouse/Dockerfile.spark` are synchronized.)*
+*(Both `Dockerfile.spark` and `code/lakehouse/Dockerfile.spark` are synchronized with pre-baked `delta-spark_2.12-3.2.0.jar`, `delta-storage-3.2.0.jar`, and `deltalake`.)*
 
-### Step 2 — Run the PySpark Medallion Lakehouse Pipeline (Bronze → Silver → Gold + Inline DQ + Data Diff)
+### Step 2 — Run the PySpark Medallion Delta Lakehouse Pipeline (Bronze → Silver Delta → Gold Delta + Inline DQ + Data Diff)
 ```powershell
 docker run --rm -m 8g --cpus 4 -p 4040:4040 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
   python3 code/lakehouse/build_lakehouse_spark.py
 ```
-To keep Spark Web UI alive at `http://localhost:4040` for DAG / `BroadcastHashJoin` inspection, append `--keep-ui 300`.
 
-### Step 3 — Run Structured Streaming & Multi-Scale Storage Benchmarks (`1x / 10x / 50x`)
+#### Inspecting Spark Web UI (`http://localhost:4040`)
+To keep Spark Web UI alive after pipeline completion, append `--keep-ui` (waits until `Ctrl + C`) or `--keep-ui-seconds 300` (auto-closes after 5 minutes):
 ```powershell
-# Watermarked Structured Streaming validation (6h Watermark, availableNow=True)
-docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
-  python3 code/lakehouse/spark_streaming_ingest.py
+docker run --rm -it -m 8g --cpus 4 -p 4040:4040 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 code/lakehouse/build_lakehouse_spark.py --keep-ui-seconds 300
+```
+Then open `http://localhost:4040` in your browser and inspect:
+- **SQL / DataFrame tab:** Verify `BroadcastHashJoin` (`0` Shuffle Join) and `WholeStageCodegen` (`0` Python UDFs).
+- **Stages tab:** Confirm `Spill (Memory)` and `Spill (Disk)` are empty (`0 Disk Spill` inside 8 GB RAM).
+- **Environment tab:** Verify `DeltaSparkSessionExtension`, `DeltaCatalog`, `AQE = true`, and `Arrow = true`.
+- **Jobs tab:** Confirm all Medallion Delta Lake jobs complete cleanly (`Succeeded`).
 
-# Controlled Spark CSV vs. Spark Parquet storage benchmark (outputs storage_benchmark.csv)
+### Step 3 — Run Unified Streaming (`MERGE`) & Multi-Scale Storage Benchmarks (`1x / 10x / 50x`)
+```powershell
+# Watermarked Structured Streaming validation (6h Watermark, availableNow=True, DeltaTable.merge())
+docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
+  python3 code/lakehouse/spark_streaming_ingest.py --mode merge-silver
+
+# Controlled Spark CSV vs. Spark Delta Lake storage benchmark (outputs storage_benchmark.csv)
 docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
   python3 code/simulation/measure_storage.py
-
-# Pandas CSV vs. Spark Parquet benchmark (outputs spark_storage_benchmark.csv)
-docker run --rm -m 8g --cpus 4 -v "${PWD}:/workspace" -w /workspace airquality-spark:3.5.1 `
-  python3 code/lakehouse/benchmark_spark_vs_pandas.py
 ```
 
 ### Step 4 — Train Global ANN & Benchmark Six Forecasting Models (`seed = 42`)
@@ -100,10 +107,10 @@ python code/simulation/analyze_cloud_costs.py
 
 ### Step 6 — Run Automated QA Verification (`pytest`)
 ```powershell
-# Run all 18 root test suites (Bronze, Silver, Gold, Streaming, ML Integration, Benchmarks, CloudSim)
-python -m pytest tests/ --ignore=tests/e2e_era5 -v
+# Run all 8 core architectural test suites (47 test cases: Bronze, Silver/Gold Delta ACID & Time Travel, Streaming MERGE, Catalyst/DQ, Scaling, CloudSim)
+python -m pytest tests/ -v
 ```
-Execution proof is saved in [output/pytest_execution_log.txt](output/pytest_execution_log.txt).
+Execution proof (`47/47 PASS` in `105.81 s` inside `airquality-spark:3.5.1`) is saved in [output/pytest_execution_log.txt](output/pytest_execution_log.txt).
 
 ---
 
@@ -125,25 +132,25 @@ Execution proof is saved in [output/pytest_execution_log.txt](output/pytest_exec
 
 ```text
 Final_Project_Plan/
-├── Dockerfile.spark                          # Unified Apache Spark 3.5.1 + PyArrow + PyTorch CPU + LightGBM + h5py image
+├── Dockerfile.spark                          # Unified Apache Spark 3.5.1 + Delta Lake 3.2.0 + deltalake + PyTorch CPU + LightGBM + h5py
 ├── requirements.txt                          # Local Python dependencies (non-Docker runs)
-├── work_load.py                              # 4-vCPU Docker workload profiler (11 MAP + Global ANN REDUCE)
+├── work_load.py                              # 4-vCPU Docker Delta workload profiler (11 MAP + Global ANN REDUCE)
 ├── code/
 │   ├── crawl_data/                           # Bronze ingestion (CEM asyncio, Open-Meteo Archive, CDS ERA5 h5py streaming)
-│   ├── lakehouse/                            # Pure Catalyst PySpark Bronze -> Silver -> Gold, Incremental, Streaming, Benchmarks
-│   ├── training/                             # Global ANN (direct 1..168h), 6-model benchmark, Parquet partition loader
-│   └── simulation/                           # CloudSim Plus 8.5.7 Java simulator, storage measurer, CLO5 & FinOps analyzer
+│   ├── lakehouse/                            # Pure Catalyst PySpark + Delta Lake 3.2.0 (delta_io.py, replaceWhere, Streaming MERGE)
+│   ├── training/                             # Global ANN (direct 1..168h), 6-model benchmark, deltalake snapshot loader
+│   └── simulation/                           # CloudSim Plus 8.5.7 Java simulator, Delta storage measurer, CLO5 & FinOps analyzer
 ├── lakehouse_storage/
 │   ├── bronze/                               # Raw CEM monthly CSVs & watermarks (1.29 GB ERA5 .nc excluded from Git via .gitignore)
-│   ├── silver/                               # Snappy Parquet (tedp_station, tedp_province, weather_province; 1 sorted file/province)
-│   └── gold/                                 # Feature store (global_ann_features, 70 cols) + feature_registry.json
+│   ├── silver/                               # Delta Lake 3.2.0 (_delta_log + Snappy Parquet: tedp_station, tedp_province, weather_province)
+│   └── gold/                                 # Delta Lake Feature Store (global_ann_features, 70 cols) + feature_registry.json
 ├── output/
 │   ├── global_ann_4y/                        # Trained Global ANN weights, metrics.json, baseline_comparison.csv
-│   ├── cloudsim_benchmark/                   # Measured profiles, storage_benchmark.csv, cost_comparison.csv, sensitivity_analysis.csv
+│   ├── cloudsim_benchmark/                   # Measured Delta profiles, storage_benchmark.csv, cost_comparison.csv, sensitivity_analysis.csv
 │   ├── lakehouse_dq_report.txt               # Inline Spark Observation API DQ audit log (0 nulls, 0 negatives)
-│   ├── lakehouse_verification_report.txt     # Spark vs. Pandas 59-column Data Diff log (max diff 2.21e-6)
-│   └── pytest_execution_log.txt              # Verified automated pytest execution log
-├── tests/                                    # 18 root pytest suites + e2e_era5 regression harness
+│   ├── lakehouse_verification_report.txt     # Spark vs. Pandas 59-column Data Diff log (max diff 2.29e-7)
+│   └── pytest_execution_log.txt              # Verified automated pytest execution log (47/47 PASS)
+├── tests/                                    # 8 core architectural pytest suites (47 test cases, incl. ACID & Time Travel)
 └── docs/                                     # Synchronized experimental logs, CLO5 analysis & technique guide
 ```
 

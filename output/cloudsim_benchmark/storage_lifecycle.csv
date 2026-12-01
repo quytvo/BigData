@@ -1,10 +1,10 @@
 scale,layer,class_name,size_gb,rate_usd_gb_month,months,cost_usd,size_basis
-1x,Silver+Gold,Hot Standard,0.07416,0.02,14,0.02076468,measured TEDP Parquet; 1x weather/Gold bytes scaled
+1x,Silver+Gold,Hot Standard,0.074202,0.02,14,0.02077649,measured TEDP Delta Lake; 1x weather/Gold bytes scaled
 1x,Bronze raw,Warm Nearline,1.403743,0.01,1,0.01403743,project-wide raw TEDP+ERA5 bytes scaled
 1x,Bronze raw,Cold Archive,1.403743,0.0025,13,0.04562166,project-wide raw TEDP+ERA5 bytes scaled
-10x,Silver+Gold,Hot Standard,0.741646,0.02,14,0.20766081,measured TEDP Parquet; 1x weather/Gold bytes scaled
+10x,Silver+Gold,Hot Standard,0.718107,0.02,14,0.20107005,measured TEDP Delta Lake; 1x weather/Gold bytes scaled
 10x,Bronze raw,Warm Nearline,14.037433,0.01,1,0.14037433,project-wide raw TEDP+ERA5 bytes scaled
 10x,Bronze raw,Cold Archive,14.037433,0.0025,13,0.45621657,project-wide raw TEDP+ERA5 bytes scaled
-50x,Silver+Gold,Hot Standard,3.708219,0.02,14,1.03830126,measured TEDP Parquet; 1x weather/Gold bytes scaled
+50x,Silver+Gold,Hot Standard,3.568177,0.02,14,0.99908946,measured TEDP Delta Lake; 1x weather/Gold bytes scaled
 50x,Bronze raw,Warm Nearline,70.187164,0.01,1,0.70187164,project-wide raw TEDP+ERA5 bytes scaled
 50x,Bronze raw,Cold Archive,70.187164,0.0025,13,2.28108283,project-wide raw TEDP+ERA5 bytes scaled

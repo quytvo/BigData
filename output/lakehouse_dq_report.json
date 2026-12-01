@@ -1,10 +1,10 @@
 {
-  "generated_at_utc": "2026-11-29T13:44:29.452161+00:00",
+  "generated_at_utc": "2026-12-01T16:35:35.338211+00:00",
   "dq_metrics": {
     "silver": {
       "tedp_province": {
         "imputed_pm25_rows": 4489,
-        "pm25_mean": 28.78811245591569,
+        "pm25_mean": 28.788112455915687,
         "pm25_max": 337.40765019607846,
         "key_nulls": 0,
         "aqi_min": 0.505,
@@ -38,7 +38,7 @@
       "pm25_lag48_nulls": 264,
       "blh_mean_24h_min": 62.5,
       "pm25_lag0_max": 337.40765019607846,
-      "y_mean": 28.772418917861703,
+      "y_mean": 28.772418917861707,
       "total_rows": 240240,
       "y_min": 0.2219604395604395,
       "min_target_time": "2024-01-03 00:00:00",
@@ -52,7 +52,9 @@
   "parquet_layout": {
     "tedp_province": {
       "exists": true,
-      "table_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\silver\\tedp_province",
+      "is_delta": true,
+      "delta_version": 0,
+      "table_dir": "/workspace/lakehouse_storage/silver/tedp_province",
       "time_col": "datetime",
       "partitions": 11,
       "total_files": 11,
@@ -118,7 +120,9 @@
     },
     "weather_province": {
       "exists": true,
-      "table_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\silver\\weather_province",
+      "is_delta": true,
+      "delta_version": 0,
+      "table_dir": "/workspace/lakehouse_storage/silver/weather_province",
       "time_col": "datetime",
       "partitions": 11,
       "total_files": 11,
@@ -184,7 +188,9 @@
     },
     "global_ann_features": {
       "exists": true,
-      "table_dir": "D:\\năm 4\\big data\\Final_Project_Plan\\lakehouse_storage\\gold\\global_ann_features",
+      "is_delta": true,
+      "delta_version": 0,
+      "table_dir": "/workspace/lakehouse_storage/gold/global_ann_features",
       "time_col": "target_time",
       "partitions": 11,
       "total_files": 11,

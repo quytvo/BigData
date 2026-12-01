@@ -215,17 +215,22 @@ def load_merged(province_name: Optional[str] = None, use_parquet: bool = True) -
 
     if can_use_parquet:
         try:
+            lakehouse_dir = str(Path(__file__).resolve().parents[1] / "lakehouse")
+            if lakehouse_dir not in sys.path:
+                sys.path.insert(0, lakehouse_dir)
+            from delta_io import read_lakehouse_pandas
+
             if province_name is not None:
                 filters = [("province_name", "==", province_name)]
-                tedp = pd.read_parquet(SILVER_PROVINCE_DIR, filters=filters)
-                weather = pd.read_parquet(
+                tedp = read_lakehouse_pandas(SILVER_PROVINCE_DIR, filters=filters)
+                weather = read_lakehouse_pandas(
                     SILVER_WEATHER_DIR,
                     columns=["station_code", "datetime"] + WEATHER_COLS,
                     filters=filters,
                 )
             else:
-                tedp = pd.read_parquet(SILVER_PROVINCE_DIR)
-                weather = pd.read_parquet(
+                tedp = read_lakehouse_pandas(SILVER_PROVINCE_DIR)
+                weather = read_lakehouse_pandas(
                     SILVER_WEATHER_DIR,
                     columns=["station_code", "datetime"] + WEATHER_COLS,
                 )

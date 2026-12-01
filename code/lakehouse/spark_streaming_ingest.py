@@ -216,7 +216,7 @@ def run_available_now_microbatch(
     query = (
         agg_stream.writeStream
         .queryName(query_name)
-        .format("parquet")
+        .format("delta")
         .outputMode("append")
         .partitionBy("province_name")
         .option("path", str(output_dir))
@@ -373,9 +373,9 @@ def run_demo_simulation(
                 p["rows_dropped_by_watermark"],
             )
 
-    # Read finalized Parquet output for verification summary (format timestamps in Spark UTC)
+    # Read finalized Delta Lake output for verification summary (format timestamps in Spark UTC)
     result_df = (
-        spark.read.parquet(str(output_dir))
+        spark.read.format("delta").load(str(output_dir))
         .withColumn("window_start_utc", F.date_format(F.col("window_start"), "yyyy-MM-dd'T'HH:mm:ss"))
         .withColumn("window_end_utc", F.date_format(F.col("window_end"), "yyyy-MM-dd'T'HH:mm:ss"))
         .orderBy("province_name", "window_start")
@@ -422,6 +422,109 @@ def run_demo_simulation(
     return summary
 
 
+def run_streaming_merge_to_silver(
+    spark: SparkSession,
+    inbox_dir: Path,
+    target_silver_dir: Path,
+    checkpoint_dir: Path,
+    watermark_delay: str = DEFAULT_WATERMARK_DELAY,
+    window_duration: str = DEFAULT_WINDOW_DURATION,
+    query_name: str = "cem_realtime_merge_silver_delta",
+) -> List[Dict[str, Any]]:
+    """Unified Batch + Streaming: ACID MERGE INTO a Silver Delta table via `foreachBatch`.
+
+    Upserts finalized 1-hour province windows directly into `target_silver_dir`
+    keyed by `(province_name, datetime)` with full Delta `_delta_log` ACID isolation.
+    """
+    from delta.tables import DeltaTable
+
+    if not DeltaTable.isDeltaTable(spark, str(target_silver_dir)):
+        raise ValueError(f"Target Silver path is not a Delta Table: {target_silver_dir}")
+
+    raw_stream = create_file_stream_reader(spark, inbox_dir)
+    agg_stream = build_streaming_aggregation(
+        raw_stream,
+        watermark_delay=watermark_delay,
+        window_duration=window_duration,
+    )
+
+    def _merge_microbatch(batch_df: DataFrame, batch_id: int) -> None:
+        if batch_df.rdd.isEmpty():
+            return
+        updates = batch_df.select(
+            F.col("province_name"),
+            F.col("window_start").alias("datetime"),
+            F.col("pm25_mean").alias("pm25"),
+            F.col("pm10_mean").alias("pm10"),
+            F.col("aqi_mean").alias("aqi"),
+            F.col("pm25_max").alias("pm25_max"),
+            F.col("active_stations").cast("int").alias("n_stations_valid_pm25"),
+            F.lit(0).cast("int").alias("is_inserted"),
+            F.lit(0).cast("int").alias("pm25_imputed"),
+        )
+        delta_target = DeltaTable.forPath(spark, str(target_silver_dir))
+        (
+            delta_target.alias("t")
+            .merge(
+                updates.alias("s"),
+                "t.province_name = s.province_name AND t.datetime = s.datetime",
+            )
+            .whenMatchedUpdate(
+                set={
+                    "pm25": "s.pm25",
+                    "pm10": "s.pm10",
+                    "aqi": "s.aqi",
+                    "pm25_max": "s.pm25_max",
+                    "n_stations_valid_pm25": "s.n_stations_valid_pm25",
+                    "is_inserted": "s.is_inserted",
+                    "pm25_imputed": "s.pm25_imputed",
+                }
+            )
+            .whenNotMatchedInsert(
+                values={
+                    "province_name": "s.province_name",
+                    "datetime": "s.datetime",
+                    "pm25": "s.pm25",
+                    "pm10": "s.pm10",
+                    "aqi": "s.aqi",
+                    "pm25_max": "s.pm25_max",
+                    "n_stations_valid_pm25": "s.n_stations_valid_pm25",
+                    "is_inserted": "s.is_inserted",
+                    "pm25_imputed": "s.pm25_imputed",
+                }
+            )
+            .execute()
+        )
+        logger.info("Merged streaming micro-batch %d into Silver Delta table %s", batch_id, target_silver_dir)
+
+    query = (
+        agg_stream.writeStream
+        .queryName(query_name)
+        .outputMode("append")
+        .foreachBatch(_merge_microbatch)
+        .option("checkpointLocation", str(checkpoint_dir))
+        .trigger(availableNow=True)
+        .start()
+    )
+    query.awaitTermination()
+
+    ckpt_bytes = _dir_size_bytes(checkpoint_dir)
+    progress_list: List[Dict[str, Any]] = []
+    for p in query.recentProgress:
+        state_ops = p.get("stateOperators") or []
+        dropped_late = sum(int(op.get("numRowsDroppedByWatermark", 0)) for op in state_ops)
+        progress_list.append(
+            {
+                "batch_id": int(p.get("batchId", -1)),
+                "num_input_rows": int(p.get("numInputRows", 0)),
+                "num_output_rows": int((p.get("sink") or {}).get("numOutputRows", 0)),
+                "rows_dropped_by_watermark": dropped_late,
+                "checkpoint_size_bytes": ckpt_bytes,
+            }
+        )
+    return progress_list
+
+
 def run_live_watcher(
     spark: SparkSession,
     inbox_dir: Path,
@@ -448,7 +551,7 @@ def run_live_watcher(
     query = (
         agg_stream.writeStream
         .queryName("cem_realtime_province_hourly_live")
-        .format("parquet")
+        .format("delta")
         .outputMode("append")
         .partitionBy("province_name")
         .option("path", str(output_dir))
@@ -471,8 +574,14 @@ def parse_args() -> argparse.Namespace:
         "--mode",
         type=str,
         default="demo",
-        choices=["demo", "live", "available-now"],
-        help="Execution mode: 'demo' (4-batch simulation), 'available-now' (scheduled hourly micro-batch), or 'live' (continuous watcher).",
+        choices=["demo", "live", "available-now", "merge-silver"],
+        help="Execution mode: 'demo', 'available-now', 'merge-silver' (ACID MERGE INTO Silver Delta), or 'live'.",
+    )
+    parser.add_argument(
+        "--target-silver",
+        type=str,
+        default=None,
+        help="Target Silver Delta directory for --mode merge-silver (default: lakehouse_storage/silver/tedp_province).",
     )
     parser.add_argument(
         "--watermark",
@@ -566,6 +675,20 @@ def main() -> None:
                 dropped_total,
                 bool(dropped_total > 0),
             )
+        elif args.mode == "merge-silver":
+            inbox_dir = streaming_root / "inbox_live"
+            target_silver = Path(args.target_silver) if args.target_silver else (project_root / "lakehouse_storage" / "silver" / "tedp_province")
+            checkpoint_dir = streaming_root / "_checkpoints" / "cem_hourly_merge_silver"
+            for d in (inbox_dir, checkpoint_dir):
+                d.mkdir(parents=True, exist_ok=True)
+            progress = run_streaming_merge_to_silver(
+                spark=spark,
+                inbox_dir=inbox_dir,
+                target_silver_dir=target_silver,
+                checkpoint_dir=checkpoint_dir,
+                watermark_delay=args.watermark,
+            )
+            logger.info("Unified Streaming ACID MERGE INTO Silver Delta completed (%d micro-batches).", len(progress))
         else:
             run_live_watcher(
                 spark=spark,
