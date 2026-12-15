@@ -33,7 +33,7 @@ This repository implements an end-to-end distributed data engineering and cloud 
 | Metric / Track | Verified Result | Source Artifact |
 | :--- | :--- | :--- |
 | **Lakehouse Row Counts (`1x`)** | Silver Delta `240,768` (`11 × 21,888h`) · Gold Delta `240,240 × 70` (`_delta_log/`) · `0` key/float nulls · `0` negatives | [lakehouse_dq_report.txt](output/lakehouse_dq_report.txt) |
-| **Spark Delta vs. Pandas Parity** | `59 / 59` columns PASS (`< 1e-5`); max abs diff = **`2.29e-7`**; lags/weather `<= 5.46e-12` | [lakehouse_verification_report.txt](output/lakehouse_verification_report.txt) |
+| **Spark Delta vs. Pandas Parity** | `59 / 59` columns PASS (`< 1e-5`); max abs diff = **`2.29e-7`**; lags/weather `<= 5.46e-12` | [lakehouse_dq_report.txt](output/lakehouse_dq_report.txt) |
 | **Gold Delta ACID `replaceWhere`** | Atomic single-province rebuild `[S-24h, E+48h]` (`v0 → v1`) · Time Travel `versionAsOf=0` · exact parity `atol = 1e-9` | [gold_rebuild_benchmark.csv](output/cloudsim_benchmark/gold_rebuild_benchmark.csv) |
 | **Unified Streaming (`MERGE`)** | `104.62 rows/s` (`1,001` rows in `9.57 s`) · drops late `>6h` · ACID `DeltaTable.merge()` · `0` duplicates after crash | [streaming_benchmark.csv](output/cloudsim_benchmark/streaming_benchmark.csv) |
 | **Delta Storage (`50x`, `12.04M` rows)** | Delta Lake **`468.09 MB`** vs. CSV `4,383.31 MB` (**`9.36×`** smaller · **`-88.7×`** I/O scan · **`2.71×`** faster ETL · **`14.7×`** faster Hanoi query) | [storage_benchmark.csv](output/cloudsim_benchmark/storage_benchmark.csv) |
